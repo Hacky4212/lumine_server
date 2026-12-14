@@ -5,6 +5,8 @@
 
 Real-time inference and an OpenAI-compatible API for Lumine 2, built on Qwen3.5-9B. **Sliding-And-Sawtooth Hybrid (SASH) inference** maintains episodic and recent history for long-running gameplay.
 
+For a dedicated 32 GB cloud GPU on Linux, preview `bash start-32g.sh quest --dry-run`. The optional launcher binds to localhost for SSH forwarding by default. See the [preset and rollback guide (中文)](docs/CLOUD_32G.zh-CN.md).
+
 This independent repository maintains the **cloud inference server**. The source workspace already has a working connection to a remote Windows game client; the client is maintained separately. Keep the working cloud environment, model path and launch options when updating server code. Splitting the repositories does not require reinstalling or relocating the deployed service.
 
 Run commands from this repository root (`lumine2-server/`). The installation guide is a reference for a new or rebuilt environment. Existing deployments can continue with [startup](#step-2) and [health checks](#step-3). Provenance, the snapshot boundary and fixed-revision upstream references are documented in [SOURCE.md](SOURCE.md).

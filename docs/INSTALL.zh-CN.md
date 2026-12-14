@@ -17,6 +17,8 @@
 
 <a id="script-install"></a>
 
+已有可用的 32 GB 云端环境时，可直接查看[独立显卡选档与旧环境复用](CLOUD_32G.zh-CN.md)。
+
 <details>
 <summary>快捷安装：使用脚本（推荐）</summary>
 

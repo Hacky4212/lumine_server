@@ -6,7 +6,10 @@ import io
 import math
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -21,7 +24,7 @@ class EngineReady(Exception):
 
 class SamplingCliTests(unittest.TestCase):
     def run_startup(self, flags, env=None):
-        source = ast.parse((ROOT / 'sash/server.py').read_text())
+        source = ast.parse((ROOT / 'sash/server.py').read_text(encoding='utf-8'))
         main = next(node for node in source.body
                     if isinstance(node, ast.FunctionDef) and node.name == 'main')
 
@@ -32,9 +35,59 @@ class SamplingCliTests(unittest.TestCase):
 
         ns = dict(argparse=argparse, config=config, math=math, os=os,
                   _install_log_handlers=lambda _: None, init_engine=init_engine)
+        self.startup = ns
         exec(compile(ast.Module(body=[main], type_ignores=[]), 'server.py', 'exec'), ns)
         with patch.dict(os.environ, env or {}, clear=True), patch.object(sys, 'argv', ['server', *flags]):
             ns['main']()
+
+    def test_cloud_presets_reach_real_startup_parser(self):
+        bash = os.getenv('GIT_BASH') if os.name == 'nt' else shutil.which('bash')
+        if not bash:
+            self.skipTest('Requires Bash (set GIT_BASH on Windows)')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copyfile(ROOT / 'start-32g.sh', root / 'start-32g.sh')
+            gpu_probe = root / 'nvidia-smi'
+            gpu_probe.write_text('#!/bin/sh\necho "mock GPU probe"\nexit 1\n', encoding='utf-8', newline='\n')
+            gpu_probe.chmod(0o755)
+            # Stand in only for the heavyweight installer / model loader.
+            (root / 'start.sh').write_text(
+                'printf "ENV %s %s %s %s %s\\n" "$SERVER_HOST" "$PORT" "$MAX_LEN" "$KV_CACHE_DTYPE" "$TP_SIZE"\n'
+                'printf "ARG %s\\n" "$@"\n', encoding='utf-8', newline='\n')
+
+            def launch(*args):
+                env = {**os.environ, 'MAX_LEN': '8192', 'KV_CACHE_DTYPE': 'bf16', 'PORT': '8123'}
+                env['PATH'] = str(root) + os.pathsep + env['PATH']
+                env.pop('SERVER_HOST', None)
+                return subprocess.run([bash, 'start-32g.sh', *args], cwd=root, env=env,
+                                      capture_output=True, text=True, timeout=15)
+
+            for preset, capacity, reasoning, frames, interval, history in (
+                ('quest', 131072, True, 120, 25, 15),
+                ('balanced', 131072, True, 120, 120, 15),
+                ('instant', 131072, False, 64, -1, None),
+                ('compact', 65536, True, 48, 25, 8),
+            ):
+                with self.subTest(preset=preset):
+                    result = launch(preset)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f'ENV 127.0.0.1 8123 {capacity} fp8 1', result.stdout)
+                    args = [s[4:] for s in result.stdout.splitlines() if s.startswith('ARG ')]
+                    with self.assertRaises(EngineReady):
+                        self.run_startup(args, {'MAX_LEN': str(capacity)})
+                    self.assertEqual(self.startup['_reasoning'], reasoning)
+                    self.assertEqual(self.startup['_action_window_frames'], frames)
+                    self.assertEqual(self.startup['_force_thinking_steps'], interval)
+                    self.assertEqual(self.startup['_kv_window'], capacity)
+                    if reasoning:
+                        self.assertEqual(self.startup['_reasoning_history_rounds'], history)
+            preview = launch('--dry-run')
+            self.assertEqual(preview.returncode, 0)
+            self.assertIn('preset=quest', preview.stdout)
+            self.assertNotIn('ENV ', preview.stdout)
+            self.assertNotIn('mock GPU probe', preview.stdout)
+            for args in [('unknown',), ('quest', 'instant')]:
+                self.assertEqual(launch(*args).returncode, 2)
 
     def test_flags_override_environment_before_engine_initialization(self):
         with self.assertRaises(EngineReady):
