@@ -33,17 +33,17 @@ Modes:
 EOF
     exit 0
 fi
-# 下载与运行缓存默认跟随项目目录；保留显式环境变量覆盖。
-# Default download/runtime caches to the project's data drive; allow explicit overrides.
-export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$APP_DIR/.install-cache/xdg}"
-export HF_HOME="${HF_HOME:-$APP_DIR/.install-cache/huggingface}"
-export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-$APP_DIR/.install-cache/torch-extensions}"
-export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-$APP_DIR/.install-cache/triton}"
-export CUDA_CACHE_PATH="${CUDA_CACHE_PATH:-$APP_DIR/.install-cache/cuda}"
-export TMPDIR="${TMPDIR:-$APP_DIR/.install-cache/tmp}"
+# Cloud runs supply an external directory. Standalone launchers keep their own defaults.
+DATA_DIR="${LUMINE_DATA_DIR:-$APP_DIR}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$DATA_DIR/.install-cache/xdg}"
+export HF_HOME="${HF_HOME:-$DATA_DIR/.install-cache/huggingface}"
+export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-$DATA_DIR/.install-cache/torch-extensions}"
+export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-$DATA_DIR/.install-cache/triton}"
+export CUDA_CACHE_PATH="${CUDA_CACHE_PATH:-$DATA_DIR/.install-cache/cuda}"
+export TMPDIR="${TMPDIR:-$DATA_DIR/.install-cache/tmp}"
 mkdir -p "$XDG_CACHE_HOME" "$HF_HOME" "$TORCH_EXTENSIONS_DIR" "$TRITON_CACHE_DIR" "$CUDA_CACHE_PATH" "$TMPDIR"
-if [[ -f "$APP_DIR/.install-cache/launch.env" ]]; then
-    source "$APP_DIR/.install-cache/launch.env"
+if [[ -f "$DATA_DIR/.install-cache/launch.env" ]]; then
+    source "$DATA_DIR/.install-cache/launch.env"
     if [[ -z "${MODEL_PATH:-}" && -z "${MODEL_REPO:-}" ]]; then
         export MODEL_PATH="${LUMINE_MODEL_PATH:-}"
     fi
@@ -83,8 +83,8 @@ if [[ -f "$APP_DIR/.install-cache/launch.env" ]]; then
     fi
 fi
 if [[ -z "${PYTHON_BIN:-}" ]]; then
-    if [[ -x "${VENV_DIR:-$APP_DIR/.venv}/bin/python" ]]; then
-        PYTHON_BIN="${VENV_DIR:-$APP_DIR/.venv}/bin/python"
+    if [[ -x "${VENV_DIR:-$DATA_DIR/.venv}/bin/python" ]]; then
+        PYTHON_BIN="${VENV_DIR:-$DATA_DIR/.venv}/bin/python"
     else
         PYTHON_BIN=python3
     fi
@@ -95,7 +95,7 @@ fi
 export PYTHONPATH="$APP_DIR${PYTHONPATH:+:$PYTHONPATH}"
 if [[ "$#" == 1 && "$1" == --hardware-plan ]]; then
     # Probe with the exact interpreter, CUDA libraries and device mask used for serving.
-    cd "$APP_DIR"
+    cd "$DATA_DIR"
     exec "$PYTHON_BIN" -m sash.auto_tune
 fi
 if [[ "$#" == 1 && "$1" == --smoke ]]; then
@@ -118,8 +118,10 @@ PYMODEL
 fi
 [[ -f "$MODEL_PATH/config.json" ]] || { echo "No config.json in MODEL_PATH=$MODEL_PATH" >&2; exit 1; }
 export MODEL_PATH="$(cd -- "$MODEL_PATH" && pwd)"
-cd "$APP_DIR"
+cd "$DATA_DIR"
 if [[ "$#" == 1 && "$1" == --bench ]]; then
-    exec "$PYTHON_BIN" tests/bench_context.py --summary
+    if [[ "$DATA_DIR" == "$APP_DIR" ]]; then exec "$PYTHON_BIN" tests/bench_context.py --summary; fi
+    exec "$PYTHON_BIN" "$APP_DIR/tests/bench_context.py" --summary
 fi
+if [[ -n "${LUMINE_DATA_DIR:-}" ]]; then cd "$DATA_DIR/logs"; fi
 exec "$PYTHON_BIN" -m sash.server --host "${SERVER_HOST:-0.0.0.0}" --port "${PORT:-8000}" "$@"

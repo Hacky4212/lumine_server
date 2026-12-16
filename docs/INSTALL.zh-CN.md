@@ -1,7 +1,31 @@
 <h1 align="center">服务端安装指南</h1>
-<p align="center">从环境准备到服务就绪，按顺序完成以下五步。</p>
+<p align="center">云端单卡部署与启动 · 手动安装及其他平台参考</p>
 <p align="center"><a href="INSTALL.md">English</a> · <strong>简体中文</strong></p>
 <p align="center"><a href="../README.zh-CN.md#quick-start">快速开始</a> · <a href="../README.zh-CN.md">服务端首页</a> · <a href="CONFIGURATION.zh-CN.md">配置附录</a> · <a href="https://github.com/Hacky4212/lumine_client/blob/main/docs/INSTALL.zh-CN.md">客户端安装指南</a></p>
+
+<a id="script-install"></a>
+
+## Linux 云端单卡部署
+
+手动拉好 Server 代码后，在云机进入项目根目录。以下示例使用 Ubuntu 22.04 或 24.04 x86_64，需已挂载支持的 NVIDIA GPU 和分支至少为 580 的驱动。游戏和 Client 留在本地 Windows。
+
+```bash
+cd /workspace/lumine_server
+bash deploy.sh
+```
+
+脚本按当前文件补齐系统工具、CUDA Toolkit、Python 依赖和模型，检查通过后退出。它不会拉取或切换 Server 代码。缺系统包时需要 root 或 sudo。需要运行时，在同一项目根目录单独执行 `bash run.sh`，保持终端打开。另开云端终端运行 `curl -fsS http://127.0.0.1:8000/health` 检查状态。
+
+- **存储位置**默认为仓库绝对路径加 `-data`，本例为 `/workspace/lumine_server-data`。如需指定其他持久化路径，首次部署前执行 `export LUMINE_DATA_DIR=/mnt/data/lumine_server-data`，之后每个用于部署、检查或运行的新终端都要先导出同样的值。修改变量不会迁移数据。
+- **数据与模型必须位于仓库外**，也不能使用指回仓库的软链接。数据目录下的 `.venv/` 保存推理环境，`.install-cache/` 保存配置与缓存，`.install-cache/deployment.txt` 记录实际版本和安装命令，`logs/server.jsonl` 保存服务日志。系统包仍按系统路径安装。
+- **模型**默认保存在数据目录下的 `models/Lumine2/`。若已有完整的外部模型，可使用 `bash deploy.sh --model-dir /workspace/Lumine2-model --source local` 并替换为实际路径。依赖安装仍可能联网。
+- **日常启动**只需 `bash run.sh`。升级前先停服，手动拉取代码后再执行 `bash deploy.sh`。只检查环境用 `bash deploy.sh --check`，停服后修复依赖用 `bash deploy.sh --repair`。
+
+详见[云端使用教程](CLOUD_AUTO.zh-CN.md)和[环境工具与安装命令 TXT](Server环境工具与安装命令.txt)。
+
+## 手动安装与其他平台参考
+
+以下五步适用于旧式手动安装、WSL2 与[原生 Windows](#native-windows)。下文 `install.sh`、`start.sh` 和相对路径沿用手动安装的布局。已使用上方云端入口时跳过这些步骤。
 
 <table align="center" width="100%" style="display: table; width: 100%; table-layout: fixed;">
   <tr>
@@ -13,14 +37,8 @@
   </tr>
 </table>
 
-> 本独立仓库用于维护现有云端推理部署与远程 Windows 客户端连接。沿用已跑通的环境和启动参数，需要新建或重建环境时再参考本指南；命令均从本仓库根目录执行。上游也支持在同一台 Windows 电脑运行游戏和 Client，通过 WSL2（或独立 Linux GPU 服务器）运行 Server。RTX 40 系（SM89）与 RTX 50 系（SM120）显卡也支持**原生 Windows（`win_amd64`，无需编译 C++/CUDA 扩展）**直接运行——见下方[原生 Windows 安装与测试](#native-windows)。
-
-<a id="script-install"></a>
-
-Linux 云端单卡推荐[自动配置](CLOUD_AUTO.zh-CN.md)。安装脚本根据 CPU 和内存设置编译并发，显式指定的 `MAX_JOBS` 优先。安装成功后执行 `bash start-auto.sh`。支持 SM89、SM90 和 SM120，也保留 [RTX 4090](CLOUD_4090.zh-CN.md) 与 [32 GB](CLOUD_32G.zh-CN.md) 手动命令。
-
 <details>
-<summary>快捷安装：使用脚本（推荐）</summary>
+<summary>WSL2 手动安装脚本</summary>
 
 先准备好 WSL2 和 NVIDIA 驱动（[第 1 步](#step-1)），并下载完整模型（[第 3 步](#step-3)），在 WSL2 的本仓库根目录执行：
 
@@ -101,13 +119,9 @@ Windows 客户端使用 Windows Python；服务端的 Python 环境和 `.venv` �
 
 源码、模型和 WSL 发行版可以存放在你选择的位置。Windows 和 WSL 中的路径写法不同，可在 Ubuntu 中运行 `wslpath 'Windows 绝对路径'` 获取对应的 Linux 路径。将安装和启动命令中的示例路径替换为实际路径。
 
-**环境与缓存**
+**手动安装的环境与缓存**
 
-服务端安装脚本将下载的 Python、uv / pip 缓存和安装临时文件保存在 `.install-cache/`；Linux 虚拟环境位于 `.venv/`，Windows 安装脚本使用 `.venv-windows/`。服务启动脚本默认也将 Hugging Face、Triton、CUDA 和 PyTorch 扩展缓存放在 `.install-cache/`，可通过对应环境变量覆盖。CUDA Toolkit 和 apt 系统包仍安装到 Linux 标准目录，实际存储在 WSL 发行版的虚拟磁盘中。
-
-云端部署下次计划重启进程时，若切换源码目录，可直接复用原解释器和权重：`PYTHON_BIN=/原服务端/.venv/bin/python MODEL_PATH=/原模型目录 bash start.sh --idle-reset-secs 3600`，并保留实际已验证的参数。启动脚本通过工作目录与 `PYTHONPATH` 使用当前源码；这种启动方式无需重装依赖或重新执行 editable 安装。
-
-已有 Python 环境会复用，不会自动搬迁；移动项目后建议重新运行安装脚本创建环境，不要直接搬运虚拟环境。
+本节的独立 `install.sh` 和 `start.sh` 默认使用项目中的 `.venv/` 和 `.install-cache/`。Windows 安装脚本使用 `.venv-windows/`。云端 `deploy.sh` 和 `run.sh` 使用上方[仓库外的数据目录](#script-install)。切换目录时请重新创建虚拟环境，避免直接搬运。CUDA Toolkit 和 apt 系统包使用 Linux 标准目录。
 
 **自定义 WSL 存储位置（可选）**
 
@@ -142,7 +156,7 @@ wsl --manage Ubuntu-24.04 --move "<目标目录>"
 ```bash
 python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip setuptools wheel packaging ninja
+python -m pip install --upgrade pip 'setuptools>=77,<82' wheel packaging ninja
 ```
 
 **安装 PyTorch 与项目依赖**
@@ -150,7 +164,7 @@ python -m pip install --upgrade pip setuptools wheel packaging ninja
 使用 CUDA 13.0 的 PyTorch 包，版本与 [pyproject.toml](../pyproject.toml) 一致（[官方安装说明](https://pytorch.org/get-started/previous-versions/#v2120)）。
 
 ```bash
-python -m pip install torch==2.12.0 torchvision==0.27.0 \
+python -m pip install torch==2.12.0+cu130 torchvision==0.27.0+cu130 \
   --index-url https://download.pytorch.org/whl/cu130
 python -m pip install --no-build-isolation -e .
 ```
@@ -278,7 +292,7 @@ Windows Client 负责采集游戏画面和发送键鼠输入。可在 **设置 �
 <a id="installer-notes"></a>
 
 <details>
-<summary>备注：脚本安装的选项与行为</summary>
+<summary>手动安装脚本 install.sh 的选项与行为</summary>
 
 脚本检查 NVIDIA GPU，在 Ubuntu 22.04 / 24.04 `x86_64` 上自动安装编译工具和缺失的 CUDA Toolkit 13.0，再创建 Python 3.13 环境、安装固定版本依赖并检查 GPU 内核。Hopper 会额外安装 FA3。其他 Linux 发行版需预先准备 C++ 编译器、Git、curl 和 CUDA Toolkit 13.0 / 13.3。显卡驱动需提前安装；WSL2 使用 Windows 驱动。系统依赖安装需要 `sudo` 权限。
 

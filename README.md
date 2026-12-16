@@ -5,11 +5,16 @@
 
 Real-time inference and an OpenAI-compatible API for Lumine 2, built on Qwen3.5-9B. **Sliding-And-Sawtooth Hybrid (SASH) inference** maintains episodic and recent history for long-running gameplay.
 
-For a single NVIDIA cloud GPU on Linux, run `bash start-auto.sh` after installation. It checks the CUDA device and available VRAM, CPU and RAM at each launch. Preview with `bash start-auto.sh --dry-run`. See the [automatic setup guide (中文)](docs/CLOUD_AUTO.zh-CN.md). The [4090](docs/CLOUD_4090.zh-CN.md) and [32 GB](docs/CLOUD_32G.zh-CN.md) launchers remain available.
+**Single-GPU cloud setup** — Once you have checked out Server yourself, enter its directory on the Linux host. The example uses `/workspace/lumine_server`. Run the game and [Client](https://github.com/Hacky4212/lumine_client/blob/main/README.md) on your local Windows PC.
 
-This independent repository maintains the **cloud inference server**. The source workspace already has a working connection to a remote Windows game client; the client is maintained separately. Keep the working cloud environment, model path and launch options when updating server code. Splitting the repositories does not require reinstalling or relocating the deployed service.
+```bash
+cd /workspace/lumine_server
+bash deploy.sh
+```
 
-Run commands from this repository root (`lumine2-server/`). The installation guide is a reference for a new or rebuilt environment. Existing deployments can continue with [startup](#step-2) and [health checks](#step-3). Provenance, the snapshot boundary and fixed-revision upstream references are documented in [SOURCE.md](SOURCE.md).
+Deployment checks the GPU, prepares dependencies and validates the checkpoint, then exits. **It never fetches, switches or merges Server code.** Start inference separately with `bash run.sh` in the same directory. Stop the service before pulling updates yourself, then rerun `bash deploy.sh`.
+
+The default data directory is the absolute checkout path with `-data` appended, here `/workspace/lumine_server-data`. For a custom location, export the same `LUMINE_DATA_DIR` before deployment and startup. Keep both data and models outside the checkout. See the [installation guide](docs/INSTALL.md), [Chinese cloud guide](docs/CLOUD_AUTO.zh-CN.md), [command inventory](docs/Server环境工具与安装命令.txt) and [source history](SOURCE.md).
 
 <a id="deployment"></a>
 
@@ -34,13 +39,13 @@ On one PC, the game and model share GPU resources; size the context according to
 
 ### Windows Client + Linux Server: No WSL2 Needed
 
-If you have a separate Linux GPU host, install and run Server directly on it. The Windows PC runs only the game and Client, connecting through the server's address. **Neither machine needs WSL2 for this setup.** Run the installation guide's Linux commands directly in the server's terminal.
+Run deployment and startup commands in the cloud terminal. The service listens on `127.0.0.1:8000` on the host. Forward the port to your Windows PC over SSH as described in the [cloud guide](docs/CLOUD_AUTO.zh-CN.md#日常启动与检查). Both hosts can use this arrangement without WSL2.
 
 | Deployment | Where Server runs | Client connection URL |
 |---|---|---|
 | One Windows PC (native) | Native Windows (`win_amd64`, zero build) | `http://localhost:8000` |
 | One Windows PC (WSL2) | Linux environment in local WSL2 | `http://localhost:8000` |
-| Windows PC + Linux GPU host | Linux server; no WSL2 | `http://<server-address>:8000` |
+| Windows PC + Linux GPU host | Linux server | `http://127.0.0.1:8000` through SSH forwarding |
 
 Follow the [server installation guide](docs/INSTALL.md) for setup commands.
 
@@ -60,39 +65,28 @@ Follow the [server installation guide](docs/INSTALL.md) for setup commands.
 
 <a id="step-1"></a>
 
-### 1.1 Keep the Existing Environment
+### 1.1 First deployment and manual updates
 
-Preserve the deployed environment, local `.install-cache/launch.env`, model files and working launch flags. These local files are excluded from Git. If moving to a different checkout path, review the [environment notes](docs/INSTALL.md#storage); virtual environments are not portable. When switching code directories at the next planned process restart, reuse the installed environment and weights: `PYTHON_BIN=/path/to/existing/.venv/bin/python MODEL_PATH=/path/to/existing/model bash start.sh --idle-reset-secs 3600`. Preserve your working flags. `start.sh` selects this checkout through its working directory and `PYTHONPATH`, so this startup path does not need an editable reinstall.
+Use Ubuntu 22.04 or 24.04 x86_64 with a supported GPU and NVIDIA driver branch 580 or newer. Run `bash deploy.sh` from the checkout to prepare dependencies and the model. To reuse a complete external checkpoint, run `bash deploy.sh --model-dir /workspace/Lumine2-model --source local` with the actual path.
 
-<details>
-<summary>Installation reference for a new or rebuilt environment</summary>
-
-In the **Linux / WSL2 terminal**, enter this repository root and run:
-
-```bash
-bash install.sh --model-path /path/to/model
-```
-
-Replace the model path with your checkpoint directory, or omit `--model-path` to be prompted. See [model downloads](docs/INSTALL.md#step-3). Installer stages are **GPU and build tools → CUDA Toolkit → Python and server dependencies → verify and save**, with bilingual progress messages.
-
-Continue after `Server installation complete` appears. Existing working deployments can skip this installation step.
-
-</details>
+Under the data directory, `.venv/` holds runtime dependencies and `.install-cache/` stores configuration and caches. Each successful deployment writes a machine-specific report to `.install-cache/deployment.txt`. The default model location is `models/Lumine2/` and the service log is `logs/server.jsonl`. Use `bash deploy.sh --check` to inspect the current setup or `bash deploy.sh --repair` after stopping the service to repeat installation checks. See the [manual installation reference](docs/INSTALL.md#step-1) for WSL2 and native Windows options.
 
 <a id="step-2"></a>
 
 ### 1.2 Start Server
 
-From the deployed repository root, use your existing launch command and flags. This baseline loads the model path saved during installation:
+From the checkout, start inference using the saved environment and local model. The launcher adapts settings to available VRAM, CPU and system memory at each start.
 
 ```bash
-bash start.sh --idle-reset-secs 3600
+bash run.sh
 ```
 
-Wait for `Uvicorn running on ...:8000` and keep this terminal open.
+The default mode is `quest`. Additional options are `bash run.sh balanced`, `bash run.sh instant` and `bash run.sh compact`. Wait for `Uvicorn running` and keep this terminal open.
 
 <details>
-<summary>Notes: sampling, Reasoning and Instant modes</summary>
+<summary>Manual installation reference · start.sh sampling and modes</summary>
+
+These examples apply to `start.sh` with a [manual installation](docs/INSTALL.md#step-4). The cloud launcher `run.sh` takes one of the mode names above.
 
 Set sampling, mode and window options with startup flags. The examples use defaults; omit any flags you do not need to change. Restart Server to apply changes. Explicit flags override the corresponding environment variables.
 
@@ -133,9 +127,7 @@ Open another terminal on the server host and run:
 curl --fail http://localhost:8000/health
 ```
 
-**Ready when:** the response contains `"status": "ok"` and `"engine": "sash"`. Connect the separately maintained game client using its existing API URL or SSH tunnel. The [upstream client quick start](https://github.com/LumineResearch/Lumine2/blob/9c0ab7ea833663fde46939a7f632b48f2326f7bd/README.md#play) is a fixed-revision reference.
-
-For later sessions, start Server at **1.2**, then run Client. Press **Ctrl+C** to stop Server. A separate Linux host uses the same installer with its own paths; see [installation](docs/INSTALL.md) for environment setup, storage locations and manual steps.
+When the response contains `"status": "ok"` and `"engine": "sash"`, connect Client through the SSH tunnel. Press **Ctrl+C** to stop Server. For later sessions, start with [1.2](#step-2).
 
 <a id="architecture"></a>
 
@@ -182,7 +174,9 @@ Use the separately maintained [Lumine2 Client](https://github.com/Hacky4212/lumi
 <summary>Expand directories and module responsibilities</summary>
 
 ```text
-lumine2-server/
+lumine_server/
+├── deploy.sh            Cloud environment and model setup
+├── run.sh               Single-GPU cloud startup
 ├── install.sh           Environment and dependency setup
 ├── start.sh             Model loading and server startup
 ├── sash/

@@ -1,90 +1,77 @@
-# 单卡云端自动配置
+# 云服务器部署与单卡自适应运行
 
-适合经常换租 Linux 云主机的用户。Windows 跑游戏和 Client，云端只跑一份 Server。**日常在云端仓库根目录运行 `bash start-auto.sh`**。默认按主线任务模式 `quest` 启动，通过 SSH 转发访问 `127.0.0.1:8000`。
+在 Linux 云机上手动拉好 Server 后，进入项目根目录。游戏和 Client 在本地 Windows 运行。以下示例假定项目位于 `/workspace/lumine_server`，请替换为云机上的实际路径。
 
-每次启动都重新检测当前 CUDA 设备、空闲显存、CPU 配额和系统内存。启动后保持本轮配置，游戏进行中不会自动切换上下文容量或清空会话。容量和线程数采用保守起点，实际性能需用这台机器的日志确认。
+| 操作 | 在项目根目录执行 | 结果 |
+|---|---|---|
+| 首次部署或手动更新代码后 | `bash deploy.sh` | 按当前代码准备环境和模型，验证成功后退出 |
+| 日常启动 | `bash run.sh` | 使用本地模型启动推理，前台运行 |
+| 只检查当前环境 | `bash deploy.sh --check` | 检查工具、GPU 和已有环境，不安装 |
+| 停服后修复环境 | `bash deploy.sh --repair` | 重新执行依赖安装和检查 |
 
-## 第一次部署或从旧版升级
+**代码由你手动管理。** 部署和启动都不会拉取、切换或合并 Server 代码。需要首次手动克隆、配置 Git 读取权限或排查安装问题时，参阅 [Server环境工具与安装命令.txt](Server环境工具与安装命令.txt)。
 
-**已有独立仓库**　在云端停止旧服务，确认 `origin` 指向 `Hacky4212/lumine_server` 且处于干净的 main 分支，再更新整个仓库。已装好的同一台机器可以继续使用原模型和解释器。
+## 第一次部署
 
-```bash
-cd /workspace/lumine_server
-git remote get-url origin
-git status -sb
-git pull --ff-only origin main
-```
+推荐 Ubuntu 22.04 或 24.04 x86_64。先确认 `nvidia-smi` 能看到受支持的 GPU，宿主机驱动分支至少为 580。模型约 18 GiB，另需为系统软件、Python 环境、编译临时文件和缓存预留空间。请确认系统盘和持久化数据盘都有可用空间。
 
-**空白机器**　建议 Ubuntu 22.04 或 24.04 x86_64，先确认 `nvidia-smi` 能看到显卡。已有仓库访问权限时，在数据盘运行 `git clone https://github.com/Hacky4212/lumine_server.git`。也可在 Windows 直接上传本机代码，省去云端配置 GitHub 凭据。
-
-### Windows 打包上传并建立 SSH 隧道
-
-以下例子上传当前本地已提交的 Server，不包含模型、虚拟环境或本机凭据。已有新版压缩包时，可直接把 `$pkg` 设成它的完整路径，跳过 `git archive`。
-
-```powershell
-Set-Location "$env:USERPROFILE\Desktop\lumine2-server"
-$port = Read-Host "SSH 端口"
-$target = Read-Host "用户名@主机名"
-$pkg = Join-Path $env:TEMP "lumine-server-auto.tar.gz"
-git archive --format=tar.gz --prefix=lumine_server/ -o "$pkg" HEAD
-if ($LASTEXITCODE -ne 0) { throw "打包失败" }
-scp -P $port "$pkg" "${target}:lumine-server-auto.tar.gz"
-if ($LASTEXITCODE -ne 0) { throw "上传失败" }
-ssh -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -p $port -L 127.0.0.1:8000:127.0.0.1:8000 $target
-```
-
-### Linux 解压和安装
-
-用实际数据盘路径替换 `/workspace`。下面按新目录解压。若目标已存在，换一个新的目录名，在新目录中复用原模型和环境，保留旧目录供回退。Git 克隆用户跳过解压。
-
-```bash
-nvidia-smi --query-gpu=index,name,uuid,memory.total,memory.free --format=csv
-mkdir -p /workspace
-df -h /workspace
-mkdir /workspace/lumine_server && tar -xzf ~/lumine-server-auto.tar.gz --strip-components=1 -C /workspace/lumine_server
-```
-
-先[准备完整模型](INSTALL.zh-CN.md#step-3)。已有权重时无需再次下载。如果 Ubuntu 镜像还没有 `hf` 命令，可以在独立的下载环境里安装它和 `uv`。以下两行 apt 命令按 root 用户编写，普通用户需加 `sudo`。
-
-```bash
-apt-get update
-apt-get install -y python3-venv ca-certificates
-/usr/bin/python3 -m venv /workspace/download-env
-/workspace/download-env/bin/python -m pip install --upgrade pip huggingface_hub uv
-export PATH="/workspace/download-env/bin:$PATH"
-```
-
-在云端下载到数据盘。
-
-```bash
-hf download LumineResearch/Lumine2 --local-dir /workspace/Lumine2-model
-```
-
-在新实例中执行安装。脚本会根据 CPU 和可用系统内存自动选编译并发。若上一轮手动设置过 `MAX_JOBS`，想恢复自动选择就执行 `unset MAX_JOBS`。
+默认数据目录为**仓库绝对路径加 `-data`**。若要使用另一块持久化数据盘，先执行 `export LUMINE_DATA_DIR=/mnt/data/lumine_server-data`。之后每个用于部署、检查、修复或启动的新终端都要先设置相同的值。修改变量不会迁移旧数据。
 
 ```bash
 cd /workspace/lumine_server
-bash install.sh --model-path /workspace/Lumine2-model
+bash deploy.sh
 ```
 
-同一台机器改用新目录且已有兼容的环境时，可跳过安装，在新代码目录提前指定路径。以下路径只作示例。新租空白实例应在本机安装依赖，避免混用旧机的编译缓存。
+脚本检查工具、GPU 和驱动，按需补齐系统包、CUDA Toolkit 和 Python 依赖，运行 GPU 内核自检，然后准备并校验模型和分词器。缺系统包时需要 root 或 sudo。脚本不会替换主机驱动。系统包与 Toolkit 使用系统安装位置。
+
+**已有模型**时，可将上面的部署命令换成 `bash deploy.sh --model-dir /workspace/Lumine2-model --source local`，把示例路径改成已有模型的实际路径。部署成功后会保存路径。`--source local` 仅禁止下载模型，补装依赖仍可能联网。
+
+**需要下载模型**时，默认先尝试 Hugging Face，再尝试 ModelScope。可用 `--source hf` 或 `--source modelscope` 限定来源。下载中断后用原参数重跑，脚本会复用已通过校验的文件。遇到损坏或冲突文件时，保留原目录，用 `--model-dir` 指定新的外部目录。
+
+## 文件存放位置
+
+本例数据目录为 `/workspace/lumine_server-data`。下表均为相对于该目录的路径。**数据和模型都必须放在仓库之外**，不能使用仓库本身、仓库子目录或指向这些位置的软链接。
+
+| 路径 | 内容 |
+|---|---|
+| `.venv/` | 推理用 Python 环境与依赖 |
+| `.install-cache/` | 启动配置、安装工具和编译缓存 |
+| `.install-cache/deployment.txt` | 部署成功时记录的实际版本、硬件与安装命令 |
+| `models/Lumine2/` | 默认模型目录 |
+| `logs/server.jsonl` | 推理服务日志 |
+
+在项目根目录可用下列命令查看当前机器的安装记录。
 
 ```bash
-export PYTHON_BIN=/workspace/旧服务端/.venv/bin/python
-export MODEL_PATH=/workspace/Lumine2-model
+cat "${LUMINE_DATA_DIR:-$(pwd -P)-data}/.install-cache/deployment.txt"
 ```
 
 ## 日常启动与检查
 
-以下命令在含 `start-auto.sh` 的目录执行。第一条预览会查询真实 CUDA 设备，需要已安装 PyTorch，不加载模型。第一次换卡可运行第二条检查内核。安装时已完成检查可以直接执行第三条。
+在云端项目根目录执行以下命令。默认使用主线任务模式 `quest`，每次启动按可用显存、CPU 配额和系统内存选择参数。
 
 ```bash
-bash start-auto.sh --dry-run
-bash start-auto.sh --smoke
-bash start-auto.sh
+cd /workspace/lumine_server
+bash run.sh
 ```
 
-等待 `Uvicorn running`，保留 SSH 窗口。打开本地第二个 PowerShell，按[客户端联调教程](https://github.com/Hacky4212/lumine_client/blob/main/docs/CLOUD_PLAY.zh-CN.md)执行 `--check-server`。也可以在云端另一个终端运行 `curl -fsS http://127.0.0.1:8000/health`。确认 `gpu`、`arch_name`、`gpu_total_mib`、`cpu_slots`、`ram_total_mib`、`omp_num_threads` 和 `max_len`。显存数值受驱动保留空间影响，可能略低于标称容量。
+保留运行终端，等待模型加载完成并出现 `Uvicorn running`。在云端另开终端检查服务。
+
+```bash
+curl -fsS http://127.0.0.1:8000/health
+```
+
+确认返回的 `status` 为 `ok`、`engine` 为 `sash`。可查看 `gpu`、`arch_name`、`gpu_total_mib`、`cpu_slots`、`ram_total_mib`、`omp_num_threads` 和 `max_len`，核对本次启动选择的参数。
+
+服务监听云端 `127.0.0.1:8000`。已有 SSH 转发可继续用。如需新建，在**本地电脑**终端执行以下命令，按实际情况替换 SSH 登录名、主机地址和端口。保持隧道连接，本地 Client 使用 `http://127.0.0.1:8000`。详见[客户端联调教程](https://github.com/Hacky4212/lumine_client/blob/main/docs/CLOUD_PLAY.zh-CN.md)。
+
+```bash
+ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 -o ExitOnForwardFailure=yes -p 22 user@host
+```
+
+## 手动更新后的操作
+
+先停客户端，在服务端运行窗口按 Ctrl+C 停止服务。自行保存修改并手动拉取需要的版本后，回到原项目根目录执行 `bash deploy.sh`。脚本按当前文件检查依赖和模型，复用已通过检查的内容。完成后按需执行 `bash run.sh`。日常开机使用已部署的版本，直接执行 `bash run.sh` 即可。
 
 ## 自动选择规则
 
@@ -97,7 +84,7 @@ bash start-auto.sh
 | 14 到不足 16 GiB | 32K | 22 | 6 |
 | 不足 14 GiB | 暂停加载，先排查同卡占用 | — | — |
 
-这些是本项目的启动策略，无法保证所有驱动和显卡都能在临界值下启动。低于 14 GiB 仍可用 `--smoke` 检查内核。128K 对应当前检查点的训练长度，显存更多时优先保留余量。单卡 FP8、预热和异步上下文整理沿用现有实现，具体计算内核由引擎根据架构选择。
+这些是启动预算。实际能否运行取决于驱动、内核、可用显存和模型加载结果。128K 对应当前检查点的训练长度，显存更多时优先保留余量。引擎根据架构选择具体计算内核。
 
 | 云机规格 | 推理线程设置 | 编译并发示例 |
 |---|---:|---:|
@@ -114,8 +101,15 @@ bash start-auto.sh
 - 编译时优先遵循显式 `MAX_JOBS`。自动模式预留 6 GiB，再按每 16 GiB 可用内存、每 4 个 CPU 分配一个编译任务，取较小值并限定 1 到 4。无法读到可用内存时选 1。
 - `quest` 默认在连续 24 步未思考时于第 25 步强制思考。`balanced` 改为 120 步。`instant` 关闭思考，最多保留 64 帧。`compact` 将上下文上限再限制到 64K。显存不足时仍遵循更小的自动上限。
 
-## 对比和回退
+## 选择启动模式
 
-同一张卡只运行一个实例。切换前先停客户端，再停 Server。对比任务停顿可用 `bash start-auto.sh balanced`。预热或长局显存不足先检查其他进程，再试 `bash start-auto.sh compact`。如需独立测延迟，停服后运行 `bash start-auto.sh --bench`，等待 `bench_summary`，测完重新启动。它用固定画面测动作推理，实机网络与思考时间须看客户端日志。
+同一张卡只运行一个实例。切换前先停客户端，再在 Server 窗口按 Ctrl+C。以下命令任选一条执行。
 
-要恢复手动档位，可用 [`start-4090.sh`](CLOUD_4090.zh-CN.md)、[`start-32g.sh`](CLOUD_32G.zh-CN.md) 或以前的 `start.sh` 命令。自动模式只设置当前启动进程的环境变量，不改权重或已保存的安装路径。
+| 需要 | 启动命令 |
+|---|---|
+| 主线任务，默认开启思考 | `bash run.sh quest` |
+| 降低强制思考频率 | `bash run.sh balanced` |
+| 仅生成动作 | `bash run.sh instant` |
+| 显存紧张时限制上下文 | `bash run.sh compact` |
+
+预热或长局显存不足时，先检查同卡上其他进程的占用，再尝试 `compact`。旧式手动安装和启动参数见[安装参考](INSTALL.zh-CN.md#step-1)。

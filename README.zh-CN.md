@@ -5,11 +5,16 @@
 
 为基于 Qwen3.5-9B 的 Lumine 2 提供实时推理与 OpenAI 兼容接口。通过 **SASH（Sliding-And-Sawtooth Hybrid）推理**维护情节历史与近期历史，支持长时间连续游戏。
 
-**云端单卡自动配置**　已安装后运行 `bash start-auto.sh`，每次启动根据当前 CUDA 设备、空闲显存、CPU 配额和可用内存选择参数。用 `bash start-auto.sh --dry-run` 预览。详见[安装、选档与验证](docs/CLOUD_AUTO.zh-CN.md)。默认监听 `127.0.0.1:8000`，适合 SSH 转发。原 [4090](docs/CLOUD_4090.zh-CN.md) 和 [32 GB](docs/CLOUD_32G.zh-CN.md) 手动命令仍可用。
+**云端单卡部署**　手动拉好 Server 后，在 Linux 云机进入项目目录。以下假定代码位于 `/workspace/lumine_server`。游戏和 [Client](https://github.com/Hacky4212/lumine_client/blob/main/README.zh-CN.md) 在本地 Windows 运行。
 
-本独立仓库用于维护**云端推理服务端**。拆分来源工作区已打通与远程 Windows 游戏客户端的连接；客户端在另一个仓库独立维护。更新服务端代码时，沿用云端已跑通的环境、模型路径和启动参数，拆仓无需重新安装或迁移现有服务。
+```bash
+cd /workspace/lumine_server
+bash deploy.sh
+```
 
-以下命令均在本仓库根目录（`lumine2-server/`）执行。安装指南保留为新建或重建环境时的参考；现有部署可直接查看[启动](#step-2)与[健康检查](#step-3)。来源、快照边界与固定版本的上游参考见 [SOURCE.md](SOURCE.md)。
+脚本按当前代码准备依赖、检查 GPU 和校验模型，完成后退出。**部署不会拉取或切换 Server 代码。** 需要推理时，在项目根目录单独执行 `bash run.sh`。以后手动更新代码前先停服，拉好后再执行 `bash deploy.sh`。
+
+默认数据目录是仓库绝对路径加 `-data`，本例为 `/workspace/lumine_server-data`。自定义位置时，部署和运行前都要导出相同的 `LUMINE_DATA_DIR`。数据和模型目录必须位于仓库之外。详见[云端使用教程](docs/CLOUD_AUTO.zh-CN.md)、[环境工具与安装命令 TXT](docs/Server环境工具与安装命令.txt)和[来源记录](SOURCE.md)。
 
 <a id="deployment"></a>
 
@@ -34,13 +39,13 @@ PowerShell 一键安装与测试命令见[原生 Windows 安装与测试](docs/I
 
 ### Windows 客户端 + Linux 服务器：无需 WSL2
 
-如果已有独立的 Linux GPU 主机，直接在该主机安装和运行 Server，Windows 电脑只运行游戏和 Client，并通过服务器地址连接。**两端都不需要为这套部署安装 WSL2**，服务端安装指南中的 Linux 命令直接在服务器终端执行。
+在云机终端执行部署与启动命令。服务默认监听云端 `127.0.0.1:8000`。Windows 电脑通过 [SSH 隧道](docs/CLOUD_AUTO.zh-CN.md#日常启动与检查)连接，双方都无需安装 WSL2。
 
 | 部署方式 | Server 运行位置 | Client 连接地址 |
 |---|---|---|
 | 同机 · 原生 Windows | Windows 本机（`win_amd64`，免编译） | `http://localhost:8000` |
 | 同机 · Windows + WSL2 | 本机 WSL2 的 Linux 环境 | `http://localhost:8000` |
-| 分机 · Windows + Linux GPU 主机 | Linux 服务器，无需 WSL2 | `http://<服务器地址>:8000` |
+| 分机 · Windows + Linux GPU 主机 | Linux 服务器 | `http://127.0.0.1:8000`（通过 SSH 转发） |
 
 具体安装步骤见[服务端安装指南](docs/INSTALL.zh-CN.md)。
 
@@ -60,39 +65,28 @@ PowerShell 一键安装与测试命令见[原生 Windows 安装与测试](docs/I
 
 <a id="step-1"></a>
 
-### 1.1 沿用现有环境
+### 1.1 首次部署或手动更新后
 
-保留已部署的环境、本机 `.install-cache/launch.env`、模型文件和已验证的启动参数，这些本地产物不进入 Git。若改用新的代码目录，先查看[环境与路径说明](docs/INSTALL.zh-CN.md#storage)，虚拟环境不能直接搬运。下次计划重启服务进程时，若切换源码目录，可直接复用已装环境和权重：`PYTHON_BIN=/原服务端/.venv/bin/python MODEL_PATH=/原模型目录 bash start.sh --idle-reset-secs 3600`，并保留实际已验证的启动参数。`start.sh` 通过工作目录与 `PYTHONPATH` 选择当前源码，因此这种启动方式不需要重新执行 editable 安装。
+推荐 Ubuntu 22.04 或 24.04 x86_64，需已挂载受支持的 GPU，NVIDIA 驱动分支至少为 580。在云端项目根目录执行 `bash deploy.sh`，按需补齐环境与模型。若已备好完整模型，可改用 `bash deploy.sh --model-dir /workspace/Lumine2-model --source local` 并替换为实际的仓库外路径。
 
-<details>
-<summary>新建或重建环境时的安装参考</summary>
-
-在 **Linux / WSL2 终端**进入本仓库根目录后执行：
-
-```bash
-bash install.sh --model-path /path/to/model
-```
-
-将模型路径替换为实际目录；省略 `--model-path` 可交互填写。模型来源见[模型下载入口](docs/INSTALL.zh-CN.md#step-3)。脚本依次完成 **检查 GPU 与编译工具 → 准备 CUDA Toolkit → 安装 Python 与服务端依赖 → 验证并保存**，各阶段均有中英文提示。
-
-看到 `Server installation complete` 后，进入下一步。现有正常运行的部署可跳过安装。
-
-</details>
+数据目录下的 `.venv/` 保存推理依赖，`.install-cache/` 保存配置和缓存，`.install-cache/deployment.txt` 记录实际安装情况。模型默认存入 `models/Lumine2/`，服务日志写入 `logs/server.jsonl`。可用 `bash deploy.sh --check` 检查现状，停服后用 `bash deploy.sh --repair` 修复环境。[手动安装参考](docs/INSTALL.zh-CN.md#step-1)另列 WSL2 与原生 Windows 等安装方式。
 
 <a id="step-2"></a>
 
-### 1.2 启动服务
+### 1.2 日常启动
 
-在已部署的仓库根目录沿用现有启动命令与参数。以下基础示例从安装时保存的设置中读取模型路径：
+在项目根目录执行以下命令。脚本使用已部署的外部环境与本地模型，每次启动根据可用显存、CPU 和内存选择参数。
 
 ```bash
-bash start.sh --idle-reset-secs 3600
+bash run.sh
 ```
 
-等待出现 `Uvicorn running on ...:8000`，保持这个终端运行。
+默认使用 `quest` 模式。还可选择 `bash run.sh balanced`、`bash run.sh instant` 或 `bash run.sh compact`。等待出现 `Uvicorn running`，保持终端打开。
 
 <details>
-<summary>备注：采样参数、Reasoning 与 Instant 模式</summary>
+<summary>手动安装参考 · start.sh 采样与模式参数</summary>
+
+下列参数仅适用于[旧式手动安装](docs/INSTALL.zh-CN.md#step-4)的 `start.sh`。云端 `run.sh` 通过上面的模式名选择配置。
 
 采样、模式与窗口均可通过启动参数设置。以下使用默认值，无需调整的参数可以省略；修改后重启服务。命令行参数优先于同名环境变量。
 
@@ -133,9 +127,7 @@ bash start.sh --no-reasoning \
 curl --fail http://localhost:8000/health
 ```
 
-**完成标志：** 返回 `"status": "ok"` 和 `"engine": "sash"`。独立维护的游戏客户端继续使用现有 API 地址或 SSH 隧道连接；[上游客户端启动说明](https://github.com/LumineResearch/Lumine2/blob/9c0ab7ea833663fde46939a7f632b48f2326f7bd/README.zh-CN.md#play)仅作为固定版本参考。
-
-以后从 **1.2** 开始启动服务，再运行客户端。按 **Ctrl+C** 停止服务。独立 Linux 主机使用同一安装脚本，目录改为主机上的实际路径；环境准备、目录与存储设置和手动安装见[安装指南](docs/INSTALL.zh-CN.md)。
+返回 `"status": "ok"` 和 `"engine": "sash"` 后，使用已有 SSH 隧道连接本地 Client。按 **Ctrl+C** 停止服务。下次开机直接从 [1.2](#step-2) 启动。
 
 <a id="architecture"></a>
 
@@ -182,7 +174,9 @@ SASH 将上下文分成两个时间尺度：**情节历史**保存跨越数分�
 <summary>展开目录与模块职责</summary>
 
 ```text
-lumine2-server/
+lumine_server/
+├── deploy.sh            云端环境与模型部署
+├── run.sh               云端单卡启动
 ├── install.sh           环境与依赖安装
 ├── start.sh             模型加载与服务启动
 ├── sash/

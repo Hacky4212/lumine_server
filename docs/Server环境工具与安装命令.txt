@@ -1,0 +1,323 @@
+Lumine2 云端 Server｜环境、工具与安装命令
+========================================
+
+在云服务器的 Linux 终端执行以下命令。云端只运行推理，游戏和 Client 留在本地。
+项目代码由你手动拉取。已经拉好代码时，直接进入 Server 项目目录，执行 bash deploy.sh。
+部署只按当前项目文件准备环境和模型，不会拉取或切换 Server 代码。需要启动时单独执行 bash run.sh。
+
+一、从零开始部署
+
+  选择 Ubuntu 22.04 或 24.04 x86_64、已挂载 NVIDIA GPU 的镜像。打开云平台提供的 Bash 终端。
+  示例使用 /workspace 作为持久化数据盘。若挂载在其他位置，请将全文的 /workspace 换成实际可写路径。
+
+  手动准备代码（可选，已拉好项目就跳到下面的“一键部署”）
+
+  先检查 GPU、Git 和 HTTPS 证书
+    nvidia-smi
+    git --version
+    test -s /etc/ssl/certs/ca-certificates.crt && echo "CA certificates OK"
+
+  如果 nvidia-smi 失败，请先检查云平台的 GPU 挂载和驱动。若 Git 与证书齐全，跳过下面两条安装命令。
+  缺 Git 或证书时，root 用户执行以下两条。普通用户在每条命令前加 sudo。
+    apt-get update
+    apt-get install -y git ca-certificates
+
+  首次手动克隆独立 Server 仓库
+  如果仓库是私有的，请先给云端的 Git 配置读取权限，确保后续更新也能读取 main。
+  不要把访问令牌、密码写进仓库地址、脚本或命令记录。
+    cd /workspace
+    git clone --branch main https://github.com/Hacky4212/lumine_server.git
+
+  一键部署
+  默认把项目产生的数据放在代码目录旁边。代码目录的绝对路径加上 -data 就是默认数据目录。
+  本例的代码目录是 /workspace/lumine_server，数据目录是 /workspace/lumine_server-data。
+  如果需要其他数据目录，请先看下方“自定义数据目录”，再执行这两条命令。
+    cd /workspace/lumine_server
+    bash deploy.sh
+
+  脚本检查云端环境，按需补装系统工具、CUDA Toolkit 和 Python 依赖，验证 GPU 内核，
+  再准备并检查模型。缺少系统包时需要 root 或 sudo 权限。部署完成后脚本退出，此时尚未启动推理服务。
+  默认路径下可用以下命令查看这台云机的实际环境、版本和安装命令记录
+    cat /workspace/lumine_server-data/.install-cache/deployment.txt
+
+  需要推理时单独启动
+    cd /workspace/lumine_server
+    bash run.sh
+
+  服务在前台运行。保持终端打开，等待模型加载完成。在云端另一个终端检查
+    curl -fsS http://127.0.0.1:8000/health
+  能看到正常的引擎和 GPU 信息后即可连接。要停止时，在启动服务的终端按 Ctrl+C。
+  以后开机只要进入仓库执行 bash run.sh。手动更新代码或需要修复环境时再重新部署。
+
+  自定义数据目录（可选）
+  如果希望数据写入另一块持久化磁盘，在运行部署或启动命令前先导出同一个绝对路径。例如
+    export LUMINE_DATA_DIR=/mnt/data/lumine_server-data
+  每个新终端都要先设置相同的值，包括准备执行 --check 或 --repair 的终端。修改变量不会搬迁旧数据。
+  目录必须可写且位于仓库之外。不要使用仓库目录、其子目录或指向这些目录的软链接。
+
+  数据目录中的内容（以下路径均相对于数据目录）
+    .venv/                             推理环境
+    .install-cache/                    下载、编译及 Python 缓存，启动配置
+    .install-cache/bootstrap/          独立的下载工具环境
+    .install-cache/package/            可编辑安装的构建目录
+    .install-cache/deployment.txt      当前机器的安装记录与本清单
+    models/Lumine2/                    默认模型目录
+    logs/server.jsonl                  推理服务日志
+
+  复用旧模型（可选）
+  默认模型路径为 /workspace/lumine_server-data/models/Lumine2。若云端已有完整的外部模型，
+  例如旧目录 /workspace/Lumine2-model，在项目根目录将首次部署命令换成下面这条，不必复制或重新下载
+    bash deploy.sh --model-dir /workspace/Lumine2-model --source local
+  模型目录也必须位于仓库之外。部署成功后保存模型路径，启动时仍只执行 bash run.sh。
+
+二、已有项目的更新、复用和修复
+
+  更新前先停止正在运行的服务，进入原项目目录
+    cd /workspace/lumine_server
+
+  手动更新代码（可选）
+  需要获取新版 Server 时，先检查分支和工作区，确认处于 main 分支且已保存自己的修改。
+  以下命令以 origin 指向本项目仓库为例。如果已经自行更新或希望继续使用当前版本，请跳过这一步。
+    git status -sb
+    git pull --ff-only origin main
+  如果提示无法快进，先检查本地改动和分支历史，保留自己的工作。部署脚本不会处理 Git 冲突。
+
+  按当前代码重新部署
+    bash deploy.sh
+  脚本按当前版本的要求检查依赖和模型，复用已通过检查的内容，按需补装缺失的依赖和模型文件。
+  部署完成后，需要运行时再执行
+    bash run.sh
+
+  以下选项在云端 Server 根目录按需选用。第三至第六节是手工排错记录，日常部署不必执行。
+  查看可用参数
+    bash deploy.sh --help
+  只检查系统与已安装状态，不安装、不启动
+    bash deploy.sh --check
+  重新执行依赖安装和检查
+    bash deploy.sh --repair
+  只用指定模型平台下载缺失的文件，以下两条任选其一
+    bash deploy.sh --source hf
+    bash deploy.sh --source modelscope
+
+  --model-dir 用于显式指定外部模型路径。
+  --source local 只禁止下载模型。安装系统包、Python 包或编译扩展仍可能联网。
+
+三、系统环境和非 Python 工具清单
+
+  GPU   支持计算能力 8.9 / 9.0 / 12.0（SM89 / SM90 / SM120），例如 RTX 4090 属于 SM89。
+        显存大小本身不能判断支持情况。多卡时确认 CUDA_VISIBLE_DEVICES 选择的是目标卡。
+  驱动  云平台预装 NVIDIA 驱动，部署预检要求驱动分支至少 580。仍须通过实际 CUDA 检查。
+        nvidia-smi 报告的 CUDA 版本不能证明已安装 nvcc。脚本仅补 Toolkit，不安装或替换主机驱动。
+  系统  Bash、sh、/proc、系统标准命令（coreutils、grep、findutils、awk）、apt-get、dpkg、dpkg-query。
+        常用工具包括 uname、df、readlink、realpath、timeout、mktemp、find、awk、grep。
+  连接  使用云平台控制台即可部署。若需从本地转发端口，另需 SSH 登录和转发权限。
+  磁盘  模型本身约 18 GiB，另需为 CUDA、Python、依赖、编译临时文件和下载缓存留空间。
+        分别检查系统盘和数据盘。不要按模型体积购买等大的磁盘。
+  网络  根据缺失项访问 Ubuntu 软件源、NVIDIA CUDA 软件源、GitHub、astral.sh、PyPI、
+        download.pytorch.org 以及 Hugging Face 或 ModelScope 上的模型文件与下载节点。
+
+  手工排错准备（第三至第六节共用）
+  只有需要手动检查或复现某一阶段时才执行。先停服，另开云端 Bash 终端，按需导出 LUMINE_DATA_DIR。
+  先进入代码根目录，记录项目绝对路径，再切换到外部数据目录。在同一终端执行后面的排错命令。
+  目录准备期间如有错误，set -e 会结束此排错终端。切换目录成功后再恢复逐条执行。
+    set -e
+    cd -P /workspace/lumine_server
+    APP_DIR="$PWD"
+    DATA_DIR="${APP_DIR}-data"
+    DATA_DIR="${LUMINE_DATA_DIR:-$DATA_DIR}"
+    [[ "$DATA_DIR" = /* ]]
+    DATA_DIR=$(realpath -m -- "$DATA_DIR")
+    [[ "$DATA_DIR" != / && "$DATA_DIR" != "$APP_DIR" && "$DATA_DIR" != "$APP_DIR/"* ]]
+    umask 077
+    CACHE_DIR="$DATA_DIR/.install-cache"
+    MODEL_DIR="$DATA_DIR/models/Lumine2"
+    unset PYTHONHOME PYTHONPATH PIP_TARGET PIP_USER PIP_PREFIX VIRTUAL_ENV
+    export PYTHONNOUSERSITE=1 PYTHONPYCACHEPREFIX="$DATA_DIR/.install-cache/pycache"
+    export UV_PYTHON_INSTALL_DIR="$CACHE_DIR/python" UV_CACHE_DIR="$CACHE_DIR/uv-cache"
+    export PIP_CACHE_DIR="$CACHE_DIR/pip" XDG_CACHE_HOME="$CACHE_DIR/xdg" TMPDIR="$CACHE_DIR/tmp"
+    export TORCH_EXTENSIONS_DIR="$CACHE_DIR/torch-extensions" TRITON_CACHE_DIR="$CACHE_DIR/triton" CUDA_CACHE_PATH="$CACHE_DIR/cuda"
+    export HF_HOME="$CACHE_DIR/huggingface" MODELSCOPE_CACHE="$CACHE_DIR/modelscope"
+    mkdir -p "$DATA_DIR/logs" "$DATA_DIR/models" "$CACHE_DIR/package" "$PYTHONPYCACHEPREFIX"
+    mkdir -p "$TMPDIR" "$UV_PYTHON_INSTALL_DIR" "$UV_CACHE_DIR" "$PIP_CACHE_DIR" "$XDG_CACHE_HOME" "$TORCH_EXTENSIONS_DIR" "$TRITON_CACHE_DIR" "$CUDA_CACHE_PATH"
+    cd "$DATA_DIR"
+    set +e
+
+  检查命令（缺工具时可先按下方清单补装）
+    cat /etc/os-release
+    uname -sm
+    nvidia-smi
+    nvidia-smi --query-gpu=index,name,driver_version,compute_cap,memory.total,memory.free --format=csv
+    nproc
+    free -h
+    df -h / /workspace
+    command -v git curl tar gzip flock python3 pkg-config gcc g++ make
+    /usr/bin/python3 -c 'import venv, ensurepip'
+    nvcc --version
+
+  Ubuntu 自动补齐的包（按缺项安装）
+    git                   手动获取项目代码，安装部分源码依赖
+    curl、ca-certificates  HTTPS 下载与系统 CA 证书
+    tar、gzip              解包
+    util-linux             flock 互斥锁，防止同一目录同时部署和运行
+    build-essential        gcc、g++、make、开发头文件等编译工具
+    pkg-config             本地编译依赖探测
+    python3、python3-venv   系统 Python、venv、ensurepip，和推理用的 Python 3.13 分开
+    cuda-keyring           缺受支持 Toolkit 时配置 NVIDIA 软件源
+    cuda-toolkit-13-0      缺受支持 Toolkit 时安装 13.0，含 nvcc
+
+  以下是人工补装记录。以 root 执行，普通用户给 apt-get、dpkg 命令加 sudo。
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ca-certificates tar gzip util-linux build-essential pkg-config python3 python3-venv
+
+  如果已有可以使用的 CUDA Toolkit 13.0 或 13.3，跳过下列安装。安装器会检查 CUDA_HOME、
+  上次保存的 CUDA 路径、PATH 中的 nvcc 和 /usr/local/cuda* 常用目录，跳过不兼容的版本。
+  缺少兼容版本时，在上述两种 Ubuntu x86_64 镜像中执行以下命令。已安装 cuda-keyring 则跳过下载和 dpkg。
+    . /etc/os-release
+    curl --fail --location --retry 3 "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${VERSION_ID//./}/x86_64/cuda-keyring_1.1-1_all.deb" -o "$CACHE_DIR/cuda-keyring.deb"
+    dpkg -i "$CACHE_DIR/cuda-keyring.deb"
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y cuda-toolkit-13-0
+    /usr/local/cuda-13.0/bin/nvcc --version
+
+四、Python 环境和依赖版本
+
+  推理环境位于 $DATA_DIR/.venv，安装脚本使用 CPython 3.13。项目声明 Python >=3.13，安装器具体检查 3.13。
+  构建工具包括 pip、setuptools（>=77,<82）、wheel、packaging、ninja。uv 用于准备 Python 和虚拟环境。
+  不要从旧机器或其他路径直接复制虚拟环境。下面的 nvidia-cutlass-dsl 须包含 CUDA 13 对应的 [cu13]。
+
+  pyproject.toml 中 Linux 的直接依赖（由项目安装命令统一安装）
+    torch==2.12.0
+    torchvision==0.27.0
+    triton==3.7.0
+    transformers==5.14.1
+    tokenizers==0.22.2
+    flash-linear-attention==0.5.0
+    fla-core==0.5.0
+    causal-conv1d==1.6.2.post1
+    flash-attn==2.8.3
+    nvidia-cutlass-dsl[cu13]==4.8.1
+    apache-tvm-ffi==0.1.15.post2
+    cuda-bindings==13.3.1
+    packaging==26.2
+    safetensors==0.8.0
+    Pillow==12.2.0
+    numpy==2.4.6
+    fastapi==0.136.3
+    uvicorn==0.49.0
+    huggingface-hub==1.24.0
+    einops==0.8.2
+    orjson==3.11.9
+  本项目以可编辑模式安装为 sash 0.1.0。仅 SM90 额外安装 FlashAttention 3 的 hopper 子项目。
+  传递依赖以实际环境为准，可记录全部解析结果
+    "$DATA_DIR/.venv/bin/python" -m pip list --format=freeze
+    "$DATA_DIR/.venv/bin/python" -m pip check
+
+五、手工复现安装或定位某一阶段
+
+  沿用第三节的排错终端、目录和环境变量。下面的命令都在外部数据目录中执行。
+  根据已安装的 nvcc 修改 CUDA_HOME。使用 13.3 时把 cuda-13.0 改为 cuda-13.3。
+    export CUDA_HOME=/usr/local/cuda-13.0
+    export CUDA_PATH="$CUDA_HOME"
+    export PATH="$CUDA_HOME/bin:$PATH"
+    export LD_LIBRARY_PATH="$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+  只在缺少推理环境时创建。已有 python3.13、venv 和 ensurepip 时可执行
+    python3.13 -m venv "$DATA_DIR/.venv"
+  没有 Python 3.13 时，改用独立工具环境中的 uv。已有 uv 时可以直接使用它创建推理环境。
+    /usr/bin/python3 -m venv "$CACHE_DIR/bootstrap"
+    "$CACHE_DIR/bootstrap/bin/python" -m pip install uv
+    "$CACHE_DIR/bootstrap/bin/uv" venv --python 3.13 --seed "$DATA_DIR/.venv"
+
+  只在数据目录准备可编辑安装所需的文件。若已有同名软链接，以下检查必须确认它指向当前代码。
+  如检查失败，请停止手动安装，确认数据目录和项目目录匹配。
+    PACKAGE_DIR="$DATA_DIR/.install-cache/package"
+    mkdir -p "$PACKAGE_DIR"
+    cp "$APP_DIR/pyproject.toml" "$APP_DIR/README.md" "$APP_DIR/LICENSE" "$PACKAGE_DIR/"
+    if [[ ! -L "$PACKAGE_DIR/sash" ]]; then ln -s "$APP_DIR/sash" "$PACKAGE_DIR/sash"; fi
+    [[ "$(readlink -f "$PACKAGE_DIR/sash")" == "$APP_DIR/sash" ]]
+
+  安装 CUDA 版 PyTorch，核对目标 GPU，再由同一环境编译和安装项目扩展
+    export VIRTUAL_ENV="$DATA_DIR/.venv"
+    export PATH="$VIRTUAL_ENV/bin:$PATH"
+    PYTHON="$VIRTUAL_ENV/bin/python"
+    "$PYTHON" -V
+    export MAX_JOBS=$(PYTHONPATH="$APP_DIR" "$PYTHON" -m sash.auto_tune --build-jobs)
+    "$PYTHON" -m pip install --upgrade pip 'setuptools>=77,<82' wheel packaging ninja
+    "$PYTHON" -m pip install torch==2.12.0+cu130 torchvision==0.27.0+cu130 --index-url https://download.pytorch.org/whl/cu130
+    "$PYTHON" -c 'import torch; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(), torch.cuda.get_device_capability())'
+    "$PYTHON" -m pip install --no-build-isolation -e "$PACKAGE_DIR"
+
+  仅上一步项目安装失败时，自动脚本会用下列命令重试一次，强制本机构建两个 CUDA 扩展
+    FLASH_ATTENTION_FORCE_BUILD=TRUE CAUSAL_CONV1D_FORCE_BUILD=TRUE "$PYTHON" -m pip install --no-build-isolation --no-binary=flash-attn,causal-conv1d -e "$PACKAGE_DIR"
+  仅 SM90 需要这一步
+    "$PYTHON" -m pip install --no-build-isolation 'git+https://github.com/Dao-AILab/flash-attention.git@v2.8.3#subdirectory=hopper'
+  检查 Python 依赖和 GPU 内核
+    "$PYTHON" -m pip check
+    "$PYTHON" -m sash.check_install --smoke
+  逐项执行 pip 不会自动写入启动配置。排错结束后，回到原终端的项目根目录再执行 bash deploy.sh。
+
+六、模型版本、文件和下载工具
+
+  默认模型 LumineResearch/Lumine2。固定的 Hugging Face 版本
+    https://huggingface.co/LumineResearch/Lumine2/tree/64536d015fde3c5b519b05b314ada4c64beb646f
+  auto 优先 Hugging Face，失败再试 ModelScope 同名仓库的 master。下载的新文件均须匹配
+  tools/prepare_model.py 中固定的 SHA-256。若镜像版本变动导致校验不符，不会混用不同版本。
+  运行文件包括 config.json、chat_template.jinja、processor_config.json、preprocessor_config.json、
+  tokenizer_config.json、tokenizer.json、model.safetensors.index.json 和
+  model-00001-of-00004.safetensors 至 model-00004-of-00004.safetensors 四个权重分片。
+  默认版本共 775 个 BF16 张量，分为四片。部署还会离线加载处理器，核对模型专用的特殊标记。
+  已有完整兼容模型时检查配置、特殊标记、权重索引、张量头和文件大小，复用时不重读全部权重核对哈希。
+  已有损坏文件、陌生分片或内容冲突时不会强行覆盖。保留原目录，用新的 --model-dir 重新部署。
+
+  以下是手工排错命令，沿用第三节的外部目录与环境变量。缺下载环境时先建 venv，缺哪个工具就补哪个。
+  下载用的 huggingface_hub 1.31.0 与推理用的 huggingface-hub 1.24.0 分属两个环境，请保留各自版本。
+    /usr/bin/python3 -m venv "$CACHE_DIR/bootstrap"
+    "$CACHE_DIR/bootstrap/bin/python" -m pip install uv
+    "$CACHE_DIR/bootstrap/bin/python" -m pip install huggingface_hub==1.31.0
+    "$CACHE_DIR/bootstrap/bin/python" -m pip install modelscope==1.40.3
+    "$CACHE_DIR/bootstrap/bin/python" -m pip list --format=freeze
+
+  此处 MODEL_DIR 默认指向外部数据目录中的 models/Lumine2。若复用已有模型，请先指定实际的仓库外路径。
+  下载环境已准备好后，可单独重试下载
+    "$CACHE_DIR/bootstrap/bin/python" "$APP_DIR/tools/prepare_model.py" --model-dir "$MODEL_DIR" --source auto
+  只验证现有模型，不下载文件
+    /usr/bin/python3 "$APP_DIR/tools/prepare_model.py" --check --model-dir "$MODEL_DIR"
+
+七、启动选择和故障定位
+
+  回到云端原终端，在代码目录执行。若自定义了 LUMINE_DATA_DIR，请先确认与部署时相同。
+    cd /workspace/lumine_server
+  每次启动按可用显存、CPU 配额和可用内存计算参数。以下启动命令四选一
+    bash run.sh quest       # 默认，任务推进，启用推理
+    bash run.sh balanced    # 降低强制推理频率
+    bash run.sh instant     # 仅动作，不生成推理
+    bash run.sh compact     # 上下文上限 64K，适合显存紧张时尝试
+  可用显存达到 18 / 16 / 14 GiB 时分别选用最多 128K / 64K / 32K 上下文，低于 14 GiB 停止加载。
+  这是启动预算，实际能否运行仍看内核、占用和模型加载结果。
+  云端运行后，可在另一个 SSH 会话验证
+    curl -fsS http://127.0.0.1:8000/health
+
+  看不到 GPU 或驱动过旧
+    先运行 nvidia-smi。检查实例是否已挂载 GPU、镜像和驱动是否兼容。联系云平台处理宿主机驱动。
+  编译进程被杀、CPU 内存不足
+    查看 free -h 和磁盘空间，减少并行编译后重试
+      MAX_JOBS=1 bash deploy.sh --repair
+  CUDA 路径错误或旧环境污染
+    新开终端检查 nvcc --version，可显式指定已安装的受支持路径
+      CUDA_HOME=/usr/local/cuda-13.0 bash deploy.sh --repair
+  GitHub、PyPI、CUDA 或模型源连接失败
+    先确认失败阶段，检查网络、HTTPS 证书和可用空间。SM90 的额外编译依赖需要访问 GitHub。
+    模型下载中断可用原参数重跑，保留已校验的文件。缺少镜像文件时可改用 --source hf。
+  提示部署或服务占用目录
+    回到原窗口确认状态。正在推理时先正常停止，部署过程中避免同时打开第二次部署。
+
+八、可选：在本地电脑访问云端服务
+
+  本节是唯一在本地电脑终端执行的步骤。如果已有可用隧道，直接复用即可。
+  云端服务默认监听 127.0.0.1:8000。SSH 端口转发可让本地 Client 访问该地址，无需向公网开放推理端口。
+  将 user@host 和 22 换成云服务器的实际 SSH 登录名、主机地址及端口。保持此终端打开。
+    ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 -o ExitOnForwardFailure=yes -p 22 user@host
+  在本地另一个终端验证
+    curl -fsS http://127.0.0.1:8000/health
+  本地 Client 使用 http://127.0.0.1:8000 。如果本地 8000 被占用，只改 -L 后第一个 8000，
+  例如改为 18000，并同步修改本地验证地址和 Client 地址。云端端口仍保持 8000。

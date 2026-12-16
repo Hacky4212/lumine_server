@@ -31,8 +31,13 @@ class LaunchScriptTests(unittest.TestCase):
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         self.executable(self.bin / 'uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
-        self.executable(self.bin / 'nvidia-smi', '#!/bin/sh\nexit "${FAIL_GPU:-0}"\n')
-        for name in ('apt-get', 'dpkg', 'c++', 'git'):
+        self.executable(self.bin / 'nvidia-smi', '''#!/bin/sh
+if [ "$1" = "--query-gpu=compute_cap" ]; then echo "$EARLY_CAP"; fi
+exit "${FAIL_GPU:-0}"
+''')
+        self.executable(self.bin / 'apt-get', '#!/bin/sh\necho "$@" >> "$APT_LOG"\n')
+        self.executable(self.bin / 'python3.13', '#!/bin/sh\nexit 1\n')
+        for name in ('dpkg', 'c++', 'git', 'gcc', 'g++', 'make', 'pkg-config'):
             self.executable(self.bin / name, '#!/bin/sh\nexit 0\n')
         self.executable(self.bin / 'sudo', '#!/bin/sh\nexec "$@"\n')
         self.executable(self.bin / 'curl', '#!/bin/sh\necho "Unexpected network access" >&2\nexit 99\n')
@@ -46,6 +51,8 @@ with open(os.environ['CALL_LOG'], 'a') as f:
     f.write(json.dumps({'args': sys.argv[1:], 'model': os.getenv('MODEL_PATH'),
                         'cuda': os.getenv('CUDA_HOME'), 'rocm': os.getenv('ROCM_PATH'),
                         'backend': os.getenv('ATTENTION_BACKEND'),
+                        'venv': os.getenv('VIRTUAL_ENV'), 'pip_target': os.getenv('PIP_TARGET'),
+                        'source_build': [os.getenv(k) for k in ('FLASH_ATTENTION_FORCE_BUILD','CAUSAL_CONV1D_FORCE_BUILD')],
                         'jobs': os.getenv('MAX_JOBS'),
                         'threads': [os.getenv(k) for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS')],
                         'capacity': os.getenv('MAX_LEN'),
@@ -65,10 +72,15 @@ if sys.argv[1:] == ['-']:
     print(os.environ['DOWNLOADED_MODEL'])
 if os.getenv('FAIL_PIP') and sys.argv[1:3] == ['-m', 'pip']:
     sys.exit(17)
+if os.getenv('FAIL_PREBUILT') and '-e' in sys.argv and '--no-binary=flash-attn,causal-conv1d' not in sys.argv:
+    sys.exit(19)
+if os.getenv('FAIL_SMOKE') and sys.argv[1:] == ['-m', 'sash.check_install', '--smoke']:
+    sys.exit(18)
 ''')
         self.log = self.root / 'calls.jsonl'
+        self.apt_log = self.root / 'apt.log'
         self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}',
-                    'CUDA_HOME': str(self.cuda), 'CALL_LOG': str(self.log)}
+                    'APT_LOG': str(self.apt_log), 'CUDA_HOME': str(self.cuda), 'CALL_LOG': str(self.log)}
         for key in ('MODEL_PATH', 'MODEL_REPO', 'PYTHON_BIN', 'VENV_DIR', 'APP_DIR', 'MAX_JOBS',
                     'TMPDIR', 'HF_HOME', 'TRITON_CACHE_DIR', 'TORCH_EXTENSIONS_DIR',
                     'CUDA_CACHE_PATH', 'XDG_CACHE_HOME', 'ROCM_PATH',
@@ -92,6 +104,124 @@ if os.getenv('FAIL_PIP') and sys.argv[1:3] == ['-m', 'pip']:
 
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def simulate_ubuntu(self):
+        # Use a synthetic release file, even when running on a newer WSL image.
+        os_release = self.root / 'os-release'
+        os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
+        self.env['TEST_OS_RELEASE'] = str(os_release)
+        installer = self.server / 'install.sh'
+        installer.write_text(installer.read_text().replace('/etc/os-release', '"$TEST_OS_RELEASE"'))
+
+    def test_complete_ubuntu_image_needs_no_sudo_or_apt(self):
+        self.simulate_ubuntu()
+        self.executable(self.bin / 'sudo', '#!/bin/sh\nexit 85\n')
+        result = self.install(PIP_TARGET='/bad', VIRTUAL_ENV='/other')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.apt_log.exists())
+        self.assertEqual(self.calls()[-1]['venv'], str(self.server / '.venv'))
+        self.assertIsNone(self.calls()[-1]['pip_target'])
+
+    def test_only_missing_ubuntu_packages_are_requested(self):
+        self.simulate_ubuntu()
+        # Restrict PATH so even an installed system Git is invisible.
+        for tool in ('bash', 'env', 'dirname', 'mkdir', 'grep', 'mv', 'readlink', 'mktemp', 'rm'):
+            (self.bin / tool).symlink_to(shutil.which(tool))
+        (self.bin / 'git').unlink()
+        result = self.install(PATH=str(self.bin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.apt_log.read_text().splitlines(), ['update', 'install -y git'])
+
+    def test_unsupported_single_gpu_stops_before_system_install_or_pip(self):
+        self.simulate_ubuntu()
+        result = self.install(EARLY_CAP='8.6')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('detected SM86', result.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.apt_log.exists())
+
+    def test_mixed_gpu_hardware_defers_to_cuda_selected_arch(self):
+        result = self.install(EARLY_CAP='8.0\n8.9', GPU_ARCH='89', CUDA_VISIBLE_DEVICES='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls()[-1]['gpu_mask'], '1')
+
+    def test_stale_cuda_home_uses_saved_supported_toolkit(self):
+        self.assertEqual(self.install().returncode, 0)
+        other = self.root / 'cuda-13.2'
+        (other / 'bin').mkdir(parents=True)
+        self.executable(other / 'bin/nvcc', '#!/bin/sh\necho "release 13.2, V13.2"\n')
+        result = self.run_script('install.sh', CUDA_HOME=str(other))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Ignoring stale', result.stderr)
+        self.assertEqual(self.calls()[-1]['cuda'], str(self.cuda))
+
+    def test_stale_cuda_path_uses_compatible_nvcc_later_in_path(self):
+        first = self.root / 'cuda-13.2'
+        (first / 'bin').mkdir(parents=True)
+        self.executable(first / 'bin/nvcc', '#!/bin/sh\necho "release 13.2, V13.2"\n')
+        result = self.install(CUDA_HOME='/no-longer-mounted',
+                              PATH=f"{first}/bin:{self.cuda}/bin:{self.env['PATH']}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls()[-1]['cuda'], str(self.cuda))
+
+    def test_failed_smoke_keeps_last_good_model_and_toolkit(self):
+        self.assertEqual(self.install().returncode, 0)
+        settings = self.server / '.install-cache/launch.env'
+        before = settings.read_bytes()
+        new_model = self.root / 'new_model'
+        new_model.mkdir()
+        (new_model / 'config.json').touch()
+        result = self.run_script('install.sh', '--model-path', str(new_model), FAIL_SMOKE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(settings.read_bytes(), before)
+
+    def test_prepare_env_ignores_missing_checkpoint_and_writes_only_cuda(self):
+        result = self.run_script('install.sh', '--prepare-env', MODEL_PATH='/missing')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cache = self.server / '.install-cache'
+        saved = cache / 'cuda.env'
+        self.assertFalse((cache / 'launch.env').exists())
+        self.assertNotIn('LUMINE_MODEL_PATH', saved.read_text())
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        parsed = subprocess.check_output(['bash', '-c', 'source "$1"; echo "$LUMINE_CUDA_HOME"',
+                                          'bash', str(saved)], text=True)
+        self.assertEqual(parsed.rstrip(), str(self.cuda))
+        self.assertEqual(self.calls()[-1]['args'], ['-m', 'sash.check_install', '--smoke'])
+        self.assertFalse(any(c['args'][:2] == ['-m', 'sash.server'] for c in self.calls()))
+
+    def test_prepare_env_does_not_replace_saved_deployment_on_success_or_failure(self):
+        self.assertEqual(self.install().returncode, 0)
+        cache = self.server / '.install-cache'
+        original = (cache / 'launch.env').read_bytes()
+        self.assertEqual(self.run_script('install.sh', '--prepare-env').returncode, 0)
+        prepared = (cache / 'cuda.env').read_bytes()
+        self.assertEqual((cache / 'launch.env').read_bytes(), original)
+        result = self.run_script('install.sh', '--prepare-env', FAIL_SMOKE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((cache / 'launch.env').read_bytes(), original)
+        self.assertEqual((cache / 'cuda.env').read_bytes(), prepared)
+
+    def test_prepare_env_rejects_explicit_model_path(self):
+        result = self.install('--prepare-env')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('mutually exclusive', result.stderr)
+        self.assertFalse(self.log.exists())
+
+    def test_repair_explicitly_requests_cuda_wheels(self):
+        result = self.run_script('install.sh', '--prepare-env')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wheels = next(c['args'] for c in self.calls() if '--index-url' in c['args'])
+        self.assertIn('torch==2.12.0+cu130', wheels)
+        self.assertIn('torchvision==0.27.0+cu130', wheels)
+
+    def test_project_install_retries_only_extensions_from_source(self):
+        result = self.install(FAIL_PREBUILT='1', FLASH_ATTENTION_FORCE_BUILD='', CAUSAL_CONV1D_FORCE_BUILD='')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installs = [c for c in self.calls() if '-e' in c['args']]
+        self.assertEqual(len(installs), 2)
+        self.assertEqual(installs[1]['source_build'], ['TRUE', 'TRUE'])
+        self.assertIn('--no-binary=flash-attn,causal-conv1d', installs[1]['args'])
+        self.assertEqual(self.calls()[-1]['source_build'], ['', ''])
 
     def test_install_and_restart_preserve_literal_model_path(self):
         result = self.install()
@@ -267,6 +397,21 @@ target.chmod(0o755)
         result = self.install(PYTHON_TEMPLATE=str(template))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.server / '.install-cache/launch.env').is_file())
+
+    def test_local_python313_bootstraps_without_downloading_uv(self):
+        template = self.root / 'python-template'
+        shutil.copy2(self.server / '.venv/bin/python', template)
+        shutil.rmtree(self.server / '.venv')
+        self.executable(self.bin / 'python3.13', '''#!/bin/sh
+if [ "$1" = "-c" ]; then exit 0; fi
+[ "$1 $2" = "-m venv" ] || exit 89
+mkdir -p "$3/bin"
+cp "$PYTHON_TEMPLATE" "$3/bin/python"
+''')
+        self.executable(self.bin / 'uv', '#!/bin/sh\nexit 89\n')
+        result = self.install(PYTHON_TEMPLATE=str(template))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.server / '.venv/bin/python').is_file())
 
     def test_install_and_runtime_caches_follow_project_directory(self):
         result = self.install()

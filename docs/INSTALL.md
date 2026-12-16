@@ -1,7 +1,31 @@
 <h1 align="center">Server Installation Guide</h1>
-<p align="center">From environment setup to a running service, in five steps.</p>
+<p align="center">Single-GPU cloud deployment · Manual installation and other platforms</p>
 <p align="center"><strong>English</strong> · <a href="INSTALL.zh-CN.md">简体中文</a></p>
 <p align="center"><a href="../README.md#quick-start">Quick start</a> · <a href="../README.md">Server</a> · <a href="CONFIGURATION.md">Configuration</a> · <a href="https://github.com/Hacky4212/lumine_client/blob/main/docs/INSTALL.md">Client installation</a></p>
+
+<a id="script-install"></a>
+
+## Single GPU on a Linux cloud host
+
+After checking out Server yourself, enter the project directory on the cloud host. Use Ubuntu 22.04 or 24.04 x86_64 with a supported NVIDIA GPU and driver branch 580 or newer. Keep the game and Client on your local Windows PC.
+
+```bash
+cd /workspace/lumine_server
+bash deploy.sh
+```
+
+Deployment checks the current files, prepares missing system tools, CUDA Toolkit, Python dependencies and model files, then exits after validation. It never fetches or switches Server code. Missing system packages require root or sudo. To start inference, run `bash run.sh` separately from the same project directory and keep the terminal open. In a second cloud terminal, run `curl -fsS http://127.0.0.1:8000/health`.
+
+- **Storage** defaults to the absolute checkout path with `-data` appended, here `/workspace/lumine_server-data`. To choose a different persistent location, run `export LUMINE_DATA_DIR=/mnt/data/lumine_server-data` before the first deployment. Export the same value in every new shell before deploying, checking or starting. Changing it leaves existing data in place.
+- **Keep data and models outside the checkout**, including paths reached via symlinks. Inside the data directory, `.venv/` holds runtime dependencies and `.install-cache/` stores configuration and caches. The installation report is `.install-cache/deployment.txt` and the service log is `logs/server.jsonl`. System packages use normal system paths.
+- **Model files** default to `models/Lumine2/` under the data directory. To reuse a complete external checkpoint, substitute its actual path in `bash deploy.sh --model-dir /workspace/Lumine2-model --source local`. Installing missing dependencies may still require network access.
+- **Daily startup** only needs `bash run.sh`. Stop the service before pulling updates manually, then rerun `bash deploy.sh`. Inspect the environment with `bash deploy.sh --check` or repeat dependency installation with `bash deploy.sh --repair` after stopping the service.
+
+The [cloud guide](CLOUD_AUTO.zh-CN.md) and [environment and command inventory](Server环境工具与安装命令.txt) are available in Chinese.
+
+## Manual installation and other platforms
+
+The following five steps cover the original manual workflow, WSL2 and [native Windows](#native-windows). The examples for `install.sh` and `start.sh` use paths specific to manual installations. Skip these steps for the cloud workflow above.
 
 <table align="center" width="100%" style="display: table; width: 100%; table-layout: fixed;">
   <tr>
@@ -13,14 +37,8 @@
   </tr>
 </table>
 
-> This independent repository is maintained for the existing cloud inference deployment and its remote Windows client. Keep the working environment and launch options; use this guide when creating or rebuilding an environment. Run commands from this repository root. The upstream same-PC option runs the game and Client on Windows, with Server in WSL2 (or on a separate Linux GPU host). Native Windows (`win_amd64`, zero C++ build) is also supported on RTX 40-series (SM89) and RTX 50-series (SM120) GPUs — see [Native Windows installation](#native-windows) below.
-
-<a id="script-install"></a>
-
-For a single Linux cloud GPU, see the [automatic setup guide (中文)](CLOUD_AUTO.zh-CN.md). Automatic installation accepts SM89, SM90 and SM120 and sizes build parallelism unless you set `MAX_JOBS`. Run `bash start-auto.sh` after installation.
-
 <details>
-<summary>Quick installation: use the script (recommended)</summary>
+<summary>WSL2 installation scripts</summary>
 
 Set up WSL2 and the NVIDIA driver ([step 1](#step-1)) and download the complete checkpoint ([step 3](#step-3)), then run from the repository root in WSL2:
 
@@ -101,13 +119,9 @@ Related settings are in [appendix G: KV cache and compute backends](CONFIGURATIO
 
 Choose your own locations for source, models and the WSL distribution. Windows and WSL use different path formats; run `wslpath 'absolute Windows path'` in Ubuntu to obtain the corresponding Linux path. Replace example paths in installation and startup commands with your actual locations.
 
-**Environments and caches**
+**Manual installation paths**
 
-The server installers keep downloaded Python runtimes, uv / pip caches and installation temporary files in `.install-cache/`, with virtual environments in `.venv/` on Linux or `.venv-windows/` for the Windows installer. The server startup script also defaults Hugging Face, Triton, CUDA and PyTorch extension caches to `.install-cache/`; environment variables can override these paths. CUDA Toolkit and apt packages use standard Linux directories stored in the WSL distribution's virtual disk.
-
-To switch this cloud deployment to a new code checkout at the next planned process restart, reuse the existing interpreter and model: `PYTHON_BIN=/path/to/existing/.venv/bin/python MODEL_PATH=/path/to/existing/model bash start.sh --idle-reset-secs 3600`, keeping your working flags. The launcher selects the current checkout via its working directory and `PYTHONPATH`; no dependency or editable reinstall is needed for this startup path.
-
-Existing Python environments are reused, not relocated. After moving a project, rerun the installers to create environments instead of moving virtual environments directly.
+The standalone `install.sh` and `start.sh` scripts default to `.venv/` and `.install-cache/` under the checkout. The Windows installer uses `.venv-windows/`. Cloud deployments using `deploy.sh` and `run.sh` use the [external data directory](#script-install) described above. Recreate virtual environments when changing paths. CUDA Toolkit and apt packages use standard Linux directories.
 
 **Custom WSL storage (optional)**
 
@@ -142,7 +156,7 @@ Create a Python environment, then install PyTorch and the project dependencies. 
 ```bash
 python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip setuptools wheel packaging ninja
+python -m pip install --upgrade pip 'setuptools>=77,<82' wheel packaging ninja
 ```
 
 **Install PyTorch and project dependencies**
@@ -150,7 +164,7 @@ python -m pip install --upgrade pip setuptools wheel packaging ninja
 Use the CUDA 13.0 PyTorch packages, matching [pyproject.toml](../pyproject.toml) ([official installation instructions](https://pytorch.org/get-started/previous-versions/#v2120)).
 
 ```bash
-python -m pip install torch==2.12.0 torchvision==0.27.0 \
+python -m pip install torch==2.12.0+cu130 torchvision==0.27.0+cu130 \
   --index-url https://download.pytorch.org/whl/cu130
 python -m pip install --no-build-isolation -e .
 ```
@@ -278,7 +292,7 @@ The Windows client captures the game window or display and sends input. Set the 
 <a id="installer-notes"></a>
 
 <details>
-<summary>Notes: installer options and behavior</summary>
+<summary>Manual installer options and behavior for install.sh</summary>
 
 The script checks the NVIDIA GPU, installs build tools and a missing CUDA Toolkit 13.0 on Ubuntu 22.04 / 24.04 `x86_64`, creates a Python 3.13 environment, installs pinned dependencies and checks GPU kernels. Hopper also gets FA3. Other Linux distributions need a C++ compiler, Git, curl and CUDA Toolkit 13.0 / 13.3 installed beforehand. Install the GPU driver first; WSL2 uses the Windows driver. System package installation requires `sudo` privileges.
 
