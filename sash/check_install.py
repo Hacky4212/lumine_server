@@ -267,14 +267,14 @@ def main():
             found_tag = rocm_tag if is_rocm else str(capability)
             raise RuntimeError(f'This FA3 build requires Hopper SM90; found {found_tag}. Unset ATTENTION_BACKEND for automatic selection.')
         result.update(gpu=torch.cuda.get_device_name(), capability=capability)
-        if not is_rocm and capability == (8, 9):
+        if not is_rocm and capability in ((8, 9), (9, 0), (12, 0)):
             # CUDA's current device respects CUDA_VISIBLE_DEVICES, unlike nvidia-smi's list.
             free, total = torch.cuda.mem_get_info()
             result.update(gpu_free_mib=free // 2**20, gpu_total_mib=total // 2**20)
             if free < 16 * 2**30 and config.get_int("MAX_LEN") >= 131072:
                 result['vram_warning'] = (
                     'Less than 16 GiB free before model load. Check other processes on this GPU. '
-                    'If needed, try bash start-4090.sh compact.'
+                    'If needed, try bash start-auto.sh compact.'
                 )
         for name in ('sash.kernels.arch_profile', 'sash.kernels.kv_backend', 'sash.kernels.decode_dequant',
                      'sash.kernels.gdn_t4', 'sash.kernels.decode_gemm_bk',

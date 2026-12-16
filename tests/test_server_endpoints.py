@@ -71,7 +71,7 @@ class EndpointTests(unittest.TestCase):
         ex.tp_size, ex.tp_rank = 2, 0
         expected_uuid = "GPU-12345678-1234-5678-9abc-123456789abc"
         properties = SimpleNamespace(
-            name="Selected NVIDIA GPU", uuid=expected_uuid.removeprefix("GPU-"),
+            name="Selected NVIDIA GPU", uuid=expected_uuid.removeprefix("GPU-"), total_memory=48 << 30,
             pci_domain_id=0, pci_bus_id=33, pci_device_id=0,
         )
         processor = SimpleNamespace(
@@ -91,6 +91,10 @@ class EndpointTests(unittest.TestCase):
             get_properties.assert_called_once_with(1)
             report = asyncio.run(ns["health"]())
             self.assertEqual(report["gpu"], "Selected NVIDIA GPU")
+            self.assertEqual(report["gpu_total_mib"], 48 * 1024)
+            self.assertGreaterEqual(report["cpu_slots"], 1)
+            self.assertIn("ram_total_mib", report)
+            self.assertEqual(report["omp_num_threads"], ns["config"].get_int("OMP_NUM_THREADS"))
             self.assertEqual(report["gpu_uuid"], expected_uuid)
             self.assertEqual(report["gpu_device_index"], 1)
             self.assertEqual(report["gpu_pci_address"], "0000:21:00")

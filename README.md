@@ -5,7 +5,7 @@
 
 Real-time inference and an OpenAI-compatible API for Lumine 2, built on Qwen3.5-9B. **Sliding-And-Sawtooth Hybrid (SASH) inference** maintains episodic and recent history for long-running gameplay.
 
-For a dedicated RTX 4090 24 GB on Linux, see the [migration and setup guide (中文)](docs/CLOUD_4090.zh-CN.md). After installation, run `bash start-4090.sh --smoke` to check kernels and `bash start-4090.sh quest` to serve with 128K context on localhost for SSH forwarding. Stop Server before using `bash start-4090.sh --bench` for a fixed-frame benchmark. The [32 GB launcher (中文)](docs/CLOUD_32G.zh-CN.md) remains available.
+For a single NVIDIA cloud GPU on Linux, run `bash start-auto.sh` after installation. It checks the CUDA device and available VRAM, CPU and RAM at each launch. Preview with `bash start-auto.sh --dry-run`. See the [automatic setup guide (中文)](docs/CLOUD_AUTO.zh-CN.md). The [4090](docs/CLOUD_4090.zh-CN.md) and [32 GB](docs/CLOUD_32G.zh-CN.md) launchers remain available.
 
 This independent repository maintains the **cloud inference server**. The source workspace already has a working connection to a remote Windows game client; the client is maintained separately. Keep the working cloud environment, model path and launch options when updating server code. Splitting the repositories does not require reinstalling or relocating the deployed service.
 

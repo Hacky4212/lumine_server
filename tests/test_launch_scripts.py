@@ -18,10 +18,13 @@ class LaunchScriptTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.server = self.root / "server space's 中文"
         self.server.mkdir()
-        for name in ('start.sh', 'start-4090.sh', 'start-cloud.sh', 'install.sh', 'install_rocm.sh'):
+        for name in ('start.sh', 'start-auto.sh', 'start-4090.sh', 'start-cloud.sh', 'install.sh', 'install_rocm.sh'):
             shutil.copy2(SERVER / name, self.server / name)
         (self.server / 'sash').mkdir()
         (self.server / 'sash/server.py').touch()
+        for name in ('auto_tune.py', 'host_resources.py'):
+            shutil.copy2(SERVER / 'sash' / name, self.server / 'sash' / name)
+        (self.server / 'sash/__init__.py').touch()
         self.model = self.root / "model ' 中文 $(touch SHOULD_NOT_EXIST)"
         self.model.mkdir()
         (self.model / 'config.json').write_text('{}')
@@ -43,12 +46,19 @@ with open(os.environ['CALL_LOG'], 'a') as f:
     f.write(json.dumps({'args': sys.argv[1:], 'model': os.getenv('MODEL_PATH'),
                         'cuda': os.getenv('CUDA_HOME'), 'rocm': os.getenv('ROCM_PATH'),
                         'backend': os.getenv('ATTENTION_BACKEND'),
+                        'jobs': os.getenv('MAX_JOBS'),
+                        'threads': [os.getenv(k) for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS')],
+                        'capacity': os.getenv('MAX_LEN'),
+                        'graph': os.getenv('UNIFIED_DECODE_GRAPH'),
+                        'gpu_mask': os.getenv('CUDA_VISIBLE_DEVICES'),
                         'aotriton': os.getenv('TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL'),
                         'hsa_override': os.getenv('HSA_OVERRIDE_GFX_VERSION'),
                         'cwd': os.getcwd(),
                         'storage': {key: os.getenv(key) for key in ('UV_PYTHON_INSTALL_DIR',
                             'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'TMPDIR', 'HF_HOME',
                             'TRITON_CACHE_DIR', 'TORCH_EXTENSIONS_DIR', 'CUDA_CACHE_PATH')}}) + '\\n')
+if sys.argv[1:3] == ['-m', 'sash.auto_tune']:
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 if 'get_device_capability' in ' '.join(sys.argv):
     print(os.getenv('GPU_ARCH', '120'))
 if sys.argv[1:] == ['-']:
@@ -59,7 +69,7 @@ if os.getenv('FAIL_PIP') and sys.argv[1:3] == ['-m', 'pip']:
         self.log = self.root / 'calls.jsonl'
         self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}',
                     'CUDA_HOME': str(self.cuda), 'CALL_LOG': str(self.log)}
-        for key in ('MODEL_PATH', 'MODEL_REPO', 'PYTHON_BIN', 'VENV_DIR', 'APP_DIR',
+        for key in ('MODEL_PATH', 'MODEL_REPO', 'PYTHON_BIN', 'VENV_DIR', 'APP_DIR', 'MAX_JOBS',
                     'TMPDIR', 'HF_HOME', 'TRITON_CACHE_DIR', 'TORCH_EXTENSIONS_DIR',
                     'CUDA_CACHE_PATH', 'XDG_CACHE_HOME', 'ROCM_PATH',
                     'TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL', 'HSA_ENABLE_DXG_DETECTION',
@@ -145,7 +155,70 @@ if os.getenv('FAIL_PIP') and sys.argv[1:3] == ['-m', 'pip']:
         self.assertEqual(calls[-1]['args'], ['-m', 'sash.check_install', '--smoke'])
         self.assertIsNone(calls[-1]['backend'])
         self.assertTrue((self.server / '.install-cache/launch.env').is_file())
-        self.assertIn('bash start-4090.sh quest', result.stdout)
+        self.assertIn('bash start-auto.sh quest', result.stdout)
+        self.assertIn(calls[-1]['jobs'], ('1', '2', '3', '4'))
+
+    def test_explicit_build_limit_is_preserved(self):
+        result = self.install(MAX_JOBS='2')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls()[-1]['jobs'], '2')
+        self.assertFalse(any('sash.auto_tune' in c['args'] for c in self.calls()))
+
+    def mock_cuda(self):
+        # Run the real auto_tune probe in the launcher subprocess, replacing only CUDA.
+        (self.server / 'torch.py').write_text("""import os
+from types import SimpleNamespace
+version = SimpleNamespace(hip=None)
+cuda = SimpleNamespace(
+    is_available=lambda: True, current_device=lambda: 0,
+    get_device_name=lambda i: 'Fake NVIDIA GPU',
+    get_device_capability=lambda i: divmod(int(os.getenv('GPU_ARCH', '89')), 10),
+    mem_get_info=lambda i: (int(os.getenv('FREE_MIB', '22200')) << 20, 48 << 30),
+)
+""")
+
+    def test_auto_preset_keeps_device_mask_and_uses_effective_budget(self):
+        self.mock_cuda()
+        for arch, free, preset, length, frames, history, interval in (
+                ('89', '20000', 'quest', 131072, 120, 15, 25),
+                ('90', '17400', 'balanced', 65536, 48, 8, 120),
+                ('120', '14500', 'compact', 32768, 22, 6, 25),
+                ('89', '19999', 'compact', 65536, 48, 8, 25),
+                ('89', '14800', 'instant', 32768, 22, None, None)):
+            with self.subTest(arch=arch, preset=preset):
+                result = self.run_script('start-auto.sh', preset, GPU_ARCH=arch, FREE_MIB=free,
+                                         MODEL_PATH=str(self.model), CUDA_VISIBLE_DEVICES='GPU-test',
+                                         OMP_NUM_THREADS='100', UNIFIED_DECODE_GRAPH='1', MAX_LEN='400000')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                call = self.calls()[-1]
+                args = call['args']
+                self.assertEqual(args[:2], ['-m', 'sash.server'])
+                self.assertIn(f'cloud-auto-{preset}', args)
+                self.assertEqual(call['gpu_mask'], 'GPU-test')
+                self.assertEqual(call['capacity'], str(length))
+                self.assertEqual(call['graph'], '0' if arch == '89' else None)
+                self.assertEqual(len(set(call['threads'])), 1)
+                self.assertTrue(1 <= int(call['threads'][0]) <= 8)
+                self.assertEqual(args[args.index('--action-window-frames') + 1], str(frames))
+                if history is None:
+                    self.assertIn('--no-reasoning', args)
+                else:
+                    self.assertEqual(args[args.index('--reasoning-history-rounds') + 1], str(history))
+                    self.assertEqual(args[args.index('--force-thinking-steps') + 1], str(interval))
+
+    def test_auto_preview_and_low_vram_do_not_load_weights(self):
+        self.mock_cuda()
+        preview = self.run_script('start-auto.sh', '--dry-run')
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn('MAX_LEN=131072', preview.stdout)
+        for extra, message in ((dict(FREE_MIB='9999'), '<14 GiB'), (dict(GPU_ARCH='86'), 'SM86')):
+            result = self.run_script('start-auto.sh', **extra)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+        self.assertTrue(all(c['args'] == ['-m', 'sash.auto_tune'] for c in self.calls()))
+        smoke = self.run_script('start-auto.sh', '--smoke', FREE_MIB='9999')
+        self.assertEqual(smoke.returncode, 0, smoke.stderr)
+        self.assertEqual(self.calls()[-1]['args'], ['-m', 'sash.check_install', '--smoke'])
 
     def test_ada_smoke_does_not_require_checkpoint_or_start_http(self):
         result = self.run_script('start-4090.sh', '--smoke')

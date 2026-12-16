@@ -17,7 +17,7 @@
 
 <a id="script-install"></a>
 
-For dedicated Linux GPUs, see the [RTX 4090 24 GB setup](CLOUD_4090.zh-CN.md) or [32 GB guide](CLOUD_32G.zh-CN.md) in Chinese. Automatic setup accepts SM89, SM90 and SM120.
+For a single Linux cloud GPU, see the [automatic setup guide (中文)](CLOUD_AUTO.zh-CN.md). Automatic installation accepts SM89, SM90 and SM120 and sizes build parallelism unless you set `MAX_JOBS`. Run `bash start-auto.sh` after installation.
 
 <details>
 <summary>Quick installation: use the script (recommended)</summary>

@@ -1,5 +1,7 @@
 # RTX 4090 24 GB 云端推理指南
 
+换租不同显卡或 CPU 时，优先使用[自动配置](CLOUD_AUTO.zh-CN.md)中的 `bash start-auto.sh`。本文保留固定 4090 档位及原启动命令。
+
 一台 Linux 云机独占 RTX 4090 跑 Server，本地 Windows 跑游戏和 Client。推荐先用 **`quest`**，保留 128K 上下文和思考能力。只需改云端启动命令，本地游戏配置可以沿用。使用 32 GB 卡的旧环境仍可按[原教程](CLOUD_32G.zh-CN.md)操作。
 
 **已装好环境并更新代码**　进入云端含 `start.sh` 的目录，运行 `bash start-4090.sh quest`。等到 `Uvicorn running` 后按[第 3 节](#connect)检查本地连接。SSH 隧道要指向当前这台 4090。

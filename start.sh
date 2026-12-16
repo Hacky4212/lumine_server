@@ -7,6 +7,7 @@ export APP_DIR="$(cd -- "$APP_DIR" && pwd)"
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
     cat <<'EOF'
 Usage: MODEL_PATH=/path/to/checkpoint bash start.sh [server arguments]
+       bash start-auto.sh [quest|balanced|instant|compact] [--dry-run|--smoke|--bench]
        bash start.sh --smoke    # GPU checks only
        bash start.sh --bench    # action-only context benchmark, no HTTP server
 After install.sh (or install_rocm.sh), the saved model path and GPU toolkit settings are loaded automatically.
@@ -92,6 +93,11 @@ if [[ "$PYTHON_BIN" == */* ]]; then
     PYTHON_BIN="$(cd -- "$(dirname -- "$PYTHON_BIN")" && pwd)/$(basename -- "$PYTHON_BIN")"
 fi
 export PYTHONPATH="$APP_DIR${PYTHONPATH:+:$PYTHONPATH}"
+if [[ "$#" == 1 && "$1" == --hardware-plan ]]; then
+    # Probe with the exact interpreter, CUDA libraries and device mask used for serving.
+    cd "$APP_DIR"
+    exec "$PYTHON_BIN" -m sash.auto_tune
+fi
 if [[ "$#" == 1 && "$1" == --smoke ]]; then
     exec "$PYTHON_BIN" -m sash.check_install --smoke
 fi

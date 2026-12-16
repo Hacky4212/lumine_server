@@ -53,6 +53,7 @@ from sash.protocol.action_only import (
     validated_decoder_policy,
 )
 from sash import special_tokens
+from sash.host_resources import detect_host
 from sash.special_tokens import (
     ACTION_START_ID,
     IMAGE_PAD_ID,
@@ -215,6 +216,7 @@ def _describe_gpu(device: torch.device) -> dict:
         pci_address = f"{domain:04x}:{bus:02x}:{slot:02x}"
     return {
         "gpu": props.name,
+        **({"gpu_total_mib": props.total_memory // 2**20} if hasattr(props, "total_memory") else {}),
         "gpu_uuid": gpu_uuid or None,
         "gpu_device_index": device.index,
         "gpu_pci_address": pci_address,
@@ -228,6 +230,9 @@ def init_engine() -> None:
     _weights = engine.load_weights(MODEL_PATH)
     _executor = GraphExecutor(_weights)
     _gpu_info = _describe_gpu(_executor.kv_seq.device)
+    host = detect_host()
+    _gpu_info.update(cpu_slots=host.cpus, ram_total_mib=host.total_mib,
+                     omp_num_threads=config.get_int("OMP_NUM_THREADS"))
     _processor = AutoProcessor.from_pretrained(MODEL_PATH)
     _ip = _processor.image_processor
     _ps, _ms, _tps = _ip.patch_size, _ip.merge_size, _ip.temporal_patch_size

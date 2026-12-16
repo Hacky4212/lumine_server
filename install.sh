@@ -135,6 +135,13 @@ fi
 PYTHON="$APP_DIR/.venv/bin/python"
 [[ -x "$PYTHON" ]] || fail '.venv is not a Linux environment. Move it aside and rerun.'
 "$PYTHON" -c 'import sys; assert sys.version_info[:2] == (3, 13), ".venv must use Python 3.13"'
+# Set extension build parallelism before pip invokes CUDA compilers.
+if [[ -z "${MAX_JOBS:-}" ]]; then
+    MAX_JOBS=$("$PYTHON" -m sash.auto_tune --build-jobs)
+    [[ "$MAX_JOBS" =~ ^[1-4]$ ]] || fail 'Invalid automatic build budget.'
+    export MAX_JOBS
+fi
+printf 'CUDA build MAX_JOBS=%s\n' "$MAX_JOBS"
 # 先安装 CUDA 版 PyTorch，再让项目 CUDA 扩展使用同一环境编译。
 # Install CUDA-enabled PyTorch first, then compile project CUDA extensions against it.
 "$PYTHON" -m pip install --upgrade pip setuptools wheel packaging ninja
@@ -169,8 +176,8 @@ mv "$CACHE_DIR/launch.env.tmp" "$CACHE_DIR/launch.env"
 printf '\n服务端安装完成 / Server installation complete. Model path saved for future launches.\n'
 # 安装完成即退出；启动服务使用同目录下的 start.sh。
 # Installation ends here; use start.sh in the same directory to run Server.
-if [[ "$GPU_ARCH" == 89 && -f "$APP_DIR/start-4090.sh" ]]; then
-    printf 'For a dedicated RTX 4090 24 GB with SSH forwarding: bash start-4090.sh quest\n'
+if [[ -f "$APP_DIR/start-auto.sh" ]]; then
+    printf 'Single GPU with SSH forwarding: bash start-auto.sh quest\n'
 else
     printf '下一步 / Next: bash start.sh --idle-reset-secs 3600 (from the repository root).\n'
 fi

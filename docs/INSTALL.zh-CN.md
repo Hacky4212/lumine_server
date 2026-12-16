@@ -17,7 +17,7 @@
 
 <a id="script-install"></a>
 
-Linux 云端独占显卡时，按型号查看 [RTX 4090 24 GB 换机与安装](CLOUD_4090.zh-CN.md)或[原 32 GB 云端教程](CLOUD_32G.zh-CN.md)。自动安装已支持 SM89、SM90 和 SM120。
+Linux 云端单卡推荐[自动配置](CLOUD_AUTO.zh-CN.md)。安装脚本根据 CPU 和内存设置编译并发，显式指定的 `MAX_JOBS` 优先。安装成功后执行 `bash start-auto.sh`。支持 SM89、SM90 和 SM120，也保留 [RTX 4090](CLOUD_4090.zh-CN.md) 与 [32 GB](CLOUD_32G.zh-CN.md) 手动命令。
 
 <details>
 <summary>快捷安装：使用脚本（推荐）</summary>

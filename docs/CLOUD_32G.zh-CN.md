@@ -1,6 +1,6 @@
 # 32 GB 云端推理使用指南
 
-换到 RTX 4090 24 GB 时请按[4090 换机与启动教程](CLOUD_4090.zh-CN.md)更新完整仓库。以下保留 32 GB 显卡的用法。
+换租不同显卡或 CPU 时，优先使用[自动配置](CLOUD_AUTO.zh-CN.md)中的 `bash start-auto.sh`。以下保留 32 GB 显卡的手动用法。
 
 适合一张 32 GB 显卡独占跑 Server，Windows 主机负责游戏、截图和操作。下面按 Linux 云端、已有可用模型和 SSH 转发编写。若是全新实例，先按[安装指南](INSTALL.zh-CN.md)装好环境和模型。只知道显存大小还不能确定 GPU 架构或兼容性。
 
