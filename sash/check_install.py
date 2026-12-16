@@ -1,4 +1,4 @@
-"""Dependency and Hopper/SM120 smoke checks without loading model weights.
+"""Dependency and GPU smoke checks without loading model weights.
 
 Run with ``python -m sash.check_install [--imports-only | --smoke | --verify-warmup]``.
 """
@@ -204,7 +204,7 @@ def _run_verify_warmup(model_path: str) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--imports-only', action='store_true', help='No CUDA device required; for image builds')
-    parser.add_argument('--smoke', action='store_true', help='Execute attention, FP8/paged KV, and causal-conv smoke checks on Hopper/SM120 GPUs')
+    parser.add_argument('--smoke', action='store_true', help='Execute attention, FP8/paged KV and causal-conv smoke checks on the selected GPU')
     parser.add_argument('--verify-warmup', action='store_true', help='Run Engine warmup(), arm strict JIT guard, and assert 0 post-warmup Triton specializations/compiles across a multi-regime stress trajectory')
     parser.add_argument('--model-path', default=None, help='Model directory for --verify-warmup (defaults to MODEL_PATH or cached HF snapshot)')
     args = parser.parse_args()
@@ -265,8 +265,17 @@ def main():
             rocm_tag = ''
         if ATTENTION_BACKEND == 'fa3' and (is_rocm or capability != (9, 0)):
             found_tag = rocm_tag if is_rocm else str(capability)
-            raise RuntimeError(f'This FA3 build requires Hopper SM90; found {found_tag}. RTX 5090/SM120 and ROCm GPUs need a different backend/build; no silent fallback.')
+            raise RuntimeError(f'This FA3 build requires Hopper SM90; found {found_tag}. Unset ATTENTION_BACKEND for automatic selection.')
         result.update(gpu=torch.cuda.get_device_name(), capability=capability)
+        if not is_rocm and capability == (8, 9):
+            # CUDA's current device respects CUDA_VISIBLE_DEVICES, unlike nvidia-smi's list.
+            free, total = torch.cuda.mem_get_info()
+            result.update(gpu_free_mib=free // 2**20, gpu_total_mib=total // 2**20)
+            if free < 16 * 2**30 and config.get_int("MAX_LEN") >= 131072:
+                result['vram_warning'] = (
+                    'Less than 16 GiB free before model load. Check other processes on this GPU. '
+                    'If needed, try bash start-4090.sh compact.'
+                )
         for name in ('sash.kernels.arch_profile', 'sash.kernels.kv_backend', 'sash.kernels.decode_dequant',
                      'sash.kernels.gdn_t4', 'sash.kernels.decode_gemm_bk',
                      'sash.kernels.spec_sampler_exact_parallel', 'sash.kernels.paged_kv', 'sash.kernels.sm90_fp8_kv',

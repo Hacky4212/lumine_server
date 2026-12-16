@@ -18,7 +18,7 @@ class LaunchScriptTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.server = self.root / "server space's 中文"
         self.server.mkdir()
-        for name in ('start.sh', 'install.sh', 'install_rocm.sh'):
+        for name in ('start.sh', 'start-4090.sh', 'start-cloud.sh', 'install.sh', 'install_rocm.sh'):
             shutil.copy2(SERVER / name, self.server / name)
         (self.server / 'sash').mkdir()
         (self.server / 'sash/server.py').touch()
@@ -42,6 +42,7 @@ class LaunchScriptTests(unittest.TestCase):
 with open(os.environ['CALL_LOG'], 'a') as f:
     f.write(json.dumps({'args': sys.argv[1:], 'model': os.getenv('MODEL_PATH'),
                         'cuda': os.getenv('CUDA_HOME'), 'rocm': os.getenv('ROCM_PATH'),
+                        'backend': os.getenv('ATTENTION_BACKEND'),
                         'aotriton': os.getenv('TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL'),
                         'hsa_override': os.getenv('HSA_OVERRIDE_GFX_VERSION'),
                         'cwd': os.getcwd(),
@@ -135,6 +136,37 @@ if os.getenv('FAIL_PIP') and sys.argv[1:3] == ['-m', 'pip']:
         result = self.install(GPU_ARCH='90')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any('subdirectory=hopper' in ' '.join(c['args']) for c in self.calls()))
+
+    def test_ada_runs_gpu_checks_without_hopper_packages(self):
+        result = self.install(GPU_ARCH='89', ATTENTION_BACKEND='fa3')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertFalse(any('subdirectory=hopper' in ' '.join(c['args']) for c in calls))
+        self.assertEqual(calls[-1]['args'], ['-m', 'sash.check_install', '--smoke'])
+        self.assertIsNone(calls[-1]['backend'])
+        self.assertTrue((self.server / '.install-cache/launch.env').is_file())
+        self.assertIn('bash start-4090.sh quest', result.stdout)
+
+    def test_ada_smoke_does_not_require_checkpoint_or_start_http(self):
+        result = self.run_script('start-4090.sh', '--smoke')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c['args'] for c in self.calls()], [['-m', 'sash.check_install', '--smoke']])
+
+    def test_ada_bench_reuses_checkpoint_and_never_starts_http(self):
+        self.assertEqual(self.install(GPU_ARCH='89').returncode, 0)
+        result = self.run_script('start-4090.sh', '--bench')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(calls[-1]['args'], ['tests/bench_context.py', '--summary'])
+        self.assertEqual(calls[-1]['model'], str(self.model))
+        self.assertFalse(any(c['args'][:2] == ['-m', 'sash.server'] for c in calls))
+
+    def test_unsupported_arch_stops_before_compiling_extensions(self):
+        result = self.install(GPU_ARCH='86')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('detected SM86', result.stderr)
+        self.assertFalse(any('--no-build-isolation' in c['args'] for c in self.calls()))
+        self.assertFalse((self.server / '.install-cache/launch.env').exists())
 
     def test_install_does_not_start_server_and_repeat_reuses_settings(self):
         result = self.install(MODEL_PATH='/old/environment/model')

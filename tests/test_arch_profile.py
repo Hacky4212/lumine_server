@@ -67,11 +67,11 @@ class ArchProfileTests(unittest.TestCase):
         self.assertTrue(backend.uses_sm120_prefill)
         self.assertEqual(backend.nsplit, 32)
 
-    def test_generic_capability_defaults(self):
-        for cap in ((8, 9), None):
+    def test_ada_and_generic_capability_defaults(self):
+        for cap, name in (((8, 9), "sm89"), (None, "generic")):
             with self.subTest(cap=cap):
                 prof = ap.resolve_arch_profile(cap, sm_count=128, kv_heads=4, env={})
-                self.assertEqual(prof.arch_name, "generic")
+                self.assertEqual(prof.arch_name, name)
                 self.assertFalse(prof.is_sm90)
                 self.assertFalse(prof.is_sm120)
                 self.assertFalse(prof.use_fast_accum)

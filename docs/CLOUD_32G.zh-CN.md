@@ -1,19 +1,16 @@
 # 32 GB 云端推理使用指南
 
+换到 RTX 4090 24 GB 时请按[4090 换机与启动教程](CLOUD_4090.zh-CN.md)更新完整仓库。以下保留 32 GB 显卡的用法。
+
 适合一张 32 GB 显卡独占跑 Server，Windows 主机负责游戏、截图和操作。下面按 Linux 云端、已有可用模型和 SSH 转发编写。若是全新实例，先按[安装指南](INSTALL.zh-CN.md)装好环境和模型。只知道显存大小还不能确定 GPU 架构或兼容性。
 
 **先试 `quest`**。它适合需要频繁看任务栏、点对话和重新判断目标的游戏。已经在用 `--force-thinking-steps 25` 的用户可以直接沿用这个节奏。想对比原生默认行为，选 `balanced`。
 
-## 1. 把启动脚本放到云端
+## 1. 更新云端代码
 
 只选与你当前目录匹配的一种方法。以下目录是示例，请替换成实际路径。
 
-**云端还在用旧版 `/workspace/Lumine2/server`**，只需从本地 PowerShell 上传一个脚本。旧环境、权重、CUDA 配置和已编译缓存都能留在原处。替换 SSH 端口、账号和域名。
-
-```powershell
-Set-Location "$env:USERPROFILE\Desktop\lumine2-server"
-scp -P <SSH端口> .\start-32g.sh <账号>@<云主机>:/workspace/Lumine2/server/start-32g.sh
-```
+**云端还在用旧版 `/workspace/Lumine2/server`**，可保留原目录和启动方式。升级时使用下方的新目录复用方式。新版 `start-32g.sh` 和 `start-4090.sh` 共用 `start-cloud.sh`，请更新完整仓库。不能直接克隆时，可按[本地打包上传步骤](CLOUD_4090.zh-CN.md)上传仓库代码。
 
 **云端已使用独立的 `lumine_server` 仓库**，在该仓库根目录检查远端为 `Hacky4212/lumine_server` 后更新。旧版上游单仓不要在这里执行拉取。
 
@@ -44,7 +41,7 @@ ssh -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -p <SSH端口> -L 127.
 在云端进入含 `start.sh` 的目录。先预览，可以在旧服务仍运行时执行。`--dry-run` 只检查参数，不加载模型或检测显卡。
 
 ```bash
-cd /workspace/Lumine2/server
+cd /workspace/lumine_server
 nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv
 bash start-32g.sh quest --dry-run
 ```

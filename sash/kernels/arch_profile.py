@@ -1,6 +1,6 @@
 """Centralized GPU architecture profile and hardware-trait resolution.
 
-Single source of truth for SM90 (Hopper / H100 NVL) vs SM120 (Blackwell / RTX 5090)
+Single source of truth for SM89 (Ada), SM90 (Hopper) and SM120 (Blackwell)
 capability checks, kernel dispatch gates, and per-architecture tuning constants.
 Replaces scattered `_is_sm90_device`, `_IS_SM90`, and ad-hoc capability caches.
 """
@@ -95,7 +95,7 @@ def is_sm90_gpu(device=None) -> bool:
 class ArchProfile:
     """Immutable per-device hardware & tuning profile."""
 
-    arch_name: str               # "sm90" | "sm120" | "rocm" | "generic"
+    arch_name: str               # "sm89" | "sm90" | "sm120" | "rocm" | "generic"
     capability: tuple[int, int]  # e.g. (9, 0), (12, 0), or (11, 0) for gfx1100
     sm_count: int
     use_fast_accum: bool         # True on SM90 (Hopper FP8 WGMMA), False on SM120/ROCm
@@ -133,13 +133,12 @@ def resolve_arch_profile(
     """Pure resolver for an explicit (capability, sm_count, env) tuple (unit-testable on CPU)."""
     cap = capability if capability is not None else (0, 0)
     is_90 = (not is_rocm) and cap == (9, 0)
-    is_120 = (not is_rocm) and cap == (12, 0)
 
     if is_rocm:
         arch_name = "rocm"
         fp8_mm = bool(supports_fp8_mm) if supports_fp8_mm is not None else False
     else:
-        arch_name = "sm90" if is_90 else ("sm120" if is_120 else "generic")
+        arch_name = {(8, 9): "sm89", (9, 0): "sm90", (12, 0): "sm120"}.get(cap, "generic")
         fp8_mm = bool(supports_fp8_mm) if supports_fp8_mm is not None else (cap >= (8, 9))
     tp_size = config.get_int("TP_SIZE", environ=env)
     if tp_size not in (1, 2):

@@ -6,21 +6,38 @@ reports the actual cache length before/after the turn and PyTorch peak memory.
 Set VISION_FEATURE_CACHE=0 to measure vision processing on every turn. With
 VISION_FEATURE_CACHE=1, repeating the same image can reuse cached features.
 """
+import argparse
 import base64
 import io
 import json
+import math
 from pathlib import Path
+import statistics
 import sys
 import time
-
-from PIL import Image
-import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def summarize(rows):
+    """Keep the first turn separate. p95 uses the nearest-rank method."""
+    steady = sorted(row["turn_ms"] for row in rows[1:])
+    return dict(
+        event="bench_summary", turns=len(rows), kv_after=rows[-1]["kv_after"],
+        first_turn_ms=rows[0]["turn_ms"],
+        turn_p50_ms=round(statistics.median(steady), 2) if steady else None,
+        turn_p95_ms=steady[math.ceil(0.95 * len(steady)) - 1] if steady else None,
+        turn_peak_mib=max(row["peak_MiB"] for row in rows),
+    )
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--summary", action="store_true", help="Append a final JSON summary")
+    args = parser.parse_args()
     sys.path.insert(0, str(ROOT))
+    from PIL import Image
+    import torch
     from sash import config, server
 
     server._reasoning = False
@@ -34,6 +51,8 @@ def main():
     history = [{"role": "system", "content": "Observe the room and choose the next action."}]
     torch.manual_seed(3)
     server.init_engine()
+    load_peak_mib = round(torch.cuda.max_memory_allocated() / 2**20)
+    rows = []
     if config.get_bool("VISION_FEATURE_CACHE"):
         from sash.vision_cache import install
         install(server, server.engine)
@@ -49,12 +68,17 @@ def main():
         before, after = timing["kv_before"], server._state.req.pos
         if turn > 1 and (timing["cold_start"] or timing["n_evicted"]):
             raise RuntimeError("Unexpected reset or eviction during the benchmark")
-        print(json.dumps(dict(turn=turn, kv_before=before, kv_after=after,
-                              turn_ms=round(elapsed, 2), prefill_ms=timing["prefill_ms"],
-                              generated=timing["n_generated"],
-                              peak_MiB=round(torch.cuda.max_memory_allocated() / 2**20))),
-              flush=True)
+        row = dict(turn=turn, kv_before=before, kv_after=after,
+                   turn_ms=round(elapsed, 2), prefill_ms=timing["prefill_ms"],
+                   generated=timing["n_generated"],
+                   peak_MiB=round(torch.cuda.max_memory_allocated() / 2**20))
+        rows.append(row)
+        print(json.dumps(row), flush=True)
         if after >= server._kv_window - 2048:
+            if args.summary:
+                print(json.dumps(dict(summarize(rows), gpu=torch.cuda.get_device_name(),
+                                      max_len=server._kv_window, load_peak_mib=load_peak_mib)),
+                      flush=True)
             return
     raise RuntimeError("Did not reach the requested cache depth")
 

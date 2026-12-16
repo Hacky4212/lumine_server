@@ -7,6 +7,8 @@ export APP_DIR="$(cd -- "$APP_DIR" && pwd)"
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
     cat <<'EOF'
 Usage: MODEL_PATH=/path/to/checkpoint bash start.sh [server arguments]
+       bash start.sh --smoke    # GPU checks only
+       bash start.sh --bench    # action-only context benchmark, no HTTP server
 After install.sh (or install_rocm.sh), the saved model path and GPU toolkit settings are loaded automatically.
 Defaults: paged split-KV FP8 attention, ViT/decode CUDA graphs, reasoning on, 128K, rebalanced draft4096.
 Uses .venv/bin/python if installed; override with PYTHON_BIN or VENV_DIR.
@@ -90,6 +92,9 @@ if [[ "$PYTHON_BIN" == */* ]]; then
     PYTHON_BIN="$(cd -- "$(dirname -- "$PYTHON_BIN")" && pwd)/$(basename -- "$PYTHON_BIN")"
 fi
 export PYTHONPATH="$APP_DIR${PYTHONPATH:+:$PYTHONPATH}"
+if [[ "$#" == 1 && "$1" == --smoke ]]; then
+    exec "$PYTHON_BIN" -m sash.check_install --smoke
+fi
 "$PYTHON_BIN" -m sash.check_install
 if [[ -z "${MODEL_PATH:-}" ]]; then
     : "${MODEL_REPO:?Set MODEL_PATH or MODEL_REPO explicitly; the installer does not choose model weights}"
@@ -108,4 +113,7 @@ fi
 [[ -f "$MODEL_PATH/config.json" ]] || { echo "No config.json in MODEL_PATH=$MODEL_PATH" >&2; exit 1; }
 export MODEL_PATH="$(cd -- "$MODEL_PATH" && pwd)"
 cd "$APP_DIR"
+if [[ "$#" == 1 && "$1" == --bench ]]; then
+    exec "$PYTHON_BIN" tests/bench_context.py --summary
+fi
 exec "$PYTHON_BIN" -m sash.server --host "${SERVER_HOST:-0.0.0.0}" --port "${PORT:-8000}" "$@"

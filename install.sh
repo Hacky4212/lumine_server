@@ -13,7 +13,7 @@ Usage: bash install.sh [--model-path /path/to/checkpoint]
 用法：bash install.sh [--model-path /模型目录]
 Installs build tools, CUDA 13.0 if needed, Python 3.13 and server dependencies.
 自动安装编译工具、缺失的 CUDA 13.0、Python 3.13 和服务端依赖。
-Automatic system setup supports Ubuntu 22.04/24.04 x86_64 (including WSL2).
+Automatic setup supports SM89, SM90 and SM120 on Ubuntu 22.04/24.04 x86_64 (including WSL2).
 自动配置系统环境支持 Ubuntu 22.04/24.04 x86_64（含 WSL2）。
 Other Linux distributions need a C++ compiler and CUDA 13.0/13.3 preinstalled.
 其他 Linux 发行版需预装 C++ 编译器和 CUDA 13.0/13.3。
@@ -139,15 +139,19 @@ PYTHON="$APP_DIR/.venv/bin/python"
 # Install CUDA-enabled PyTorch first, then compile project CUDA extensions against it.
 "$PYTHON" -m pip install --upgrade pip setuptools wheel packaging ninja
 "$PYTHON" -m pip install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
-"$PYTHON" -m pip install --no-build-isolation -e "$APP_DIR"
 GPU_ARCH=$("$PYTHON" -c 'import torch; m,n=torch.cuda.get_device_capability(); print(f"{m}{n}")')
+case "$GPU_ARCH" in
+    89|120)
+        # A stale Hopper-only backend would fail the installation smoke test.
+        if [[ "${ATTENTION_BACKEND:-}" == fa3 ]]; then unset ATTENTION_BACKEND; fi ;;
+    90) ;;
+    *) fail "Automatic setup targets SM89 / SM90 / SM120; detected SM$GPU_ARCH. See docs/INSTALL.md." ;;
+esac
+"$PYTHON" -m pip install --no-build-isolation -e "$APP_DIR"
 if [[ "$GPU_ARCH" == 90 ]]; then
-    # Hopper 额外安装 FA3；RTX 5090（SM120）无需这一项。
-    # Install FA3 additionally on Hopper; RTX 5090 (SM120) skips this step.
+    # Only Hopper needs the extra FA3 build.
     "$PYTHON" -m pip install --no-build-isolation \
         'git+https://github.com/Dao-AILab/flash-attention.git@v2.8.3#subdirectory=hopper'
-elif [[ "$GPU_ARCH" != 120 ]]; then
-    fail "Automatic setup targets SM120 / SM90; detected SM$GPU_ARCH. See docs/INSTALL.md."
 fi
 
 # 4/4 · 验证并保存 / Verify and save
@@ -165,4 +169,8 @@ mv "$CACHE_DIR/launch.env.tmp" "$CACHE_DIR/launch.env"
 printf '\n服务端安装完成 / Server installation complete. Model path saved for future launches.\n'
 # 安装完成即退出；启动服务使用同目录下的 start.sh。
 # Installation ends here; use start.sh in the same directory to run Server.
-printf '下一步 / Next: bash start.sh --idle-reset-secs 3600 (from the repository root).\n'
+if [[ "$GPU_ARCH" == 89 && -f "$APP_DIR/start-4090.sh" ]]; then
+    printf 'For a dedicated RTX 4090 24 GB with SSH forwarding: bash start-4090.sh quest\n'
+else
+    printf '下一步 / Next: bash start.sh --idle-reset-secs 3600 (from the repository root).\n'
+fi

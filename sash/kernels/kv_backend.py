@@ -266,9 +266,9 @@ class PagedFP8Backend(KVCacheBackend):
         end = kv_start + T
         if layer_idx == ex.kv_first_attn:
             ex._pf_fi = _pkv._tok_flat(kv_start, T, self.kv_heads, _pkv.PAGE_SIZE, k_new.device)
-            ex._pf_cu_q[1] = T
-            ex.kv_seqlens.fill_(end)
             if self.uses_sm120_prefill:
+                ex._pf_cu_q[1] = T
+                ex.kv_seqlens.fill_(end)
                 b = ex._pkv_split_bounds(
                     [T], [end], self.q_heads, True, _pkv.PAGE_SIZE,
                     ex._sm_count, 0, 1 << 30, ex._pkv_gqa_pack(self.q_heads, self.kv_heads, 128),

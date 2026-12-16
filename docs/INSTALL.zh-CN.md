@@ -17,7 +17,7 @@
 
 <a id="script-install"></a>
 
-已有可用的 32 GB 云端环境时，可直接查看[独立显卡选档与旧环境复用](CLOUD_32G.zh-CN.md)。
+Linux 云端独占显卡时，按型号查看 [RTX 4090 24 GB 换机与安装](CLOUD_4090.zh-CN.md)或[原 32 GB 云端教程](CLOUD_32G.zh-CN.md)。自动安装已支持 SM89、SM90 和 SM120。
 
 <details>
 <summary>快捷安装：使用脚本（推荐）</summary>
@@ -159,7 +159,7 @@ python -m pip install --no-build-isolation -e .
 
 **Hopper SM90：安装 FlashAttention-3**
 
-Blackwell 用户可直接进行下方的安装检查。
+Ada 和 Blackwell 用户可直接进行下方的安装检查。
 
 从 [FlashAttention v2.8.3 的 Hopper 实现](https://github.com/Dao-AILab/flash-attention/tree/v2.8.3#flashattention-3-beta-release)安装 FA3，该版本提供本项目使用的 `flash_attn_interface` 接口。需要 Git，编译可能耗时较长。
 

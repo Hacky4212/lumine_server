@@ -17,6 +17,8 @@
 
 <a id="script-install"></a>
 
+For dedicated Linux GPUs, see the [RTX 4090 24 GB setup](CLOUD_4090.zh-CN.md) or [32 GB guide](CLOUD_32G.zh-CN.md) in Chinese. Automatic setup accepts SM89, SM90 and SM120.
+
 <details>
 <summary>Quick installation: use the script (recommended)</summary>
 
@@ -157,7 +159,7 @@ python -m pip install --no-build-isolation -e .
 
 **Hopper SM90: install FlashAttention-3**
 
-Blackwell users can continue to the installation check below.
+Ada and Blackwell users can continue to the installation check below.
 
 Install FA3 from the [Hopper implementation in FlashAttention v2.8.3](https://github.com/Dao-AILab/flash-attention/tree/v2.8.3#flashattention-3-beta-release), which provides the `flash_attn_interface` API used by this project. Git is required; compilation can take time.
 

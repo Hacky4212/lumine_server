@@ -5,7 +5,7 @@
 
 为基于 Qwen3.5-9B 的 Lumine 2 提供实时推理与 OpenAI 兼容接口。通过 **SASH（Sliding-And-Sawtooth Hybrid）推理**维护情节历史与近期历史，支持长时间连续游戏。
 
-**32 GB 单卡云端**　见[启动、选档和回退教程](docs/CLOUD_32G.zh-CN.md)。在 Linux 中用 `bash start-32g.sh quest --dry-run` 预览，去掉 `--dry-run` 启动。默认监听 `127.0.0.1:8000`，适合 SSH 转发。内网直连请沿用原 `SERVER_HOST`。
+**RTX 4090 24 GB 云端**　按[换机、安装与联调教程](docs/CLOUD_4090.zh-CN.md)更新完整仓库。已安装时用 `bash start-4090.sh --smoke` 检查显卡，再用 `bash start-4090.sh quest` 启动 128K 推理。默认监听 `127.0.0.1:8000`，适合 SSH 转发。停服后可用 `bash start-4090.sh --bench` 测延迟和显存。原 32 GB 卡可继续用[32 GB 启动教程](docs/CLOUD_32G.zh-CN.md)。
 
 本独立仓库用于维护**云端推理服务端**。拆分来源工作区已打通与远程 Windows 游戏客户端的连接；客户端在另一个仓库独立维护。更新服务端代码时，沿用云端已跑通的环境、模型路径和启动参数，拆仓无需重新安装或迁移现有服务。
 
