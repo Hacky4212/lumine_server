@@ -14,7 +14,9 @@ cd /workspace/lumine_server
 bash deploy.sh
 ```
 
-Deployment checks the current files, prepares missing system tools, CUDA Toolkit, Python dependencies and model files, then exits after validation. It never fetches or switches Server code. Missing system packages require root or sudo. To start inference, run `bash run.sh` separately from the same project directory and keep the terminal open. In a second cloud terminal, run `curl -fsS http://127.0.0.1:8000/health`.
+Deployment checks the current files, prepares missing system tools (including tmux), CUDA Toolkit, Python dependencies and model files, then exits after validation. It never fetches or switches Server code. Missing system packages require root or sudo.
+
+Run `bash run.sh` separately from the same project directory. In an interactive SSH terminal this joins the existing `lumine-server` session or creates one and starts inference. Press **Ctrl+B**, release, then **d** to detach. Run the same command to reconnect. Check readiness with `curl -fsS http://127.0.0.1:8000/health`. Non-interactive calls and `bash run.sh --foreground` run in the foreground.
 
 - **Storage** defaults to the absolute checkout path with `-data` appended, here `/workspace/lumine_server-data`. To choose a different persistent location, run `export LUMINE_DATA_DIR=/mnt/data/lumine_server-data` before the first deployment. Export the same value in every new shell before deploying, checking or starting. Changing it leaves existing data in place.
 - **Keep data and models outside the checkout**, including paths reached via symlinks. Inside the data directory, `.venv/` holds runtime dependencies and `.install-cache/` stores configuration and caches. The installation report is `.install-cache/deployment.txt` and the service log is `logs/server.jsonl`. System packages use normal system paths.

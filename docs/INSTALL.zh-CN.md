@@ -14,7 +14,9 @@ cd /workspace/lumine_server
 bash deploy.sh
 ```
 
-脚本按当前文件补齐系统工具、CUDA Toolkit、Python 依赖和模型，检查通过后退出。它不会拉取或切换 Server 代码。缺系统包时需要 root 或 sudo。需要运行时，在同一项目根目录单独执行 `bash run.sh`，保持终端打开。另开云端终端运行 `curl -fsS http://127.0.0.1:8000/health` 检查状态。
+脚本按当前文件补齐 tmux 等系统工具、CUDA Toolkit、Python 依赖和模型，检查通过后退出。它不会拉取或切换 Server 代码。缺系统包时需要 root 或 sudo。
+
+在同一项目根目录单独执行 `bash run.sh`。在 SSH 终端中会自动进入已有的 `lumine-server` 会话，或创建会话并启动推理。按 **Ctrl+B**，松开再按 **d** 即可离开并保留服务。再次执行同一命令返回。用 `curl -fsS http://127.0.0.1:8000/health` 检查服务是否就绪。非交互调用或指定 `--foreground` 时保持前台运行。
 
 - **存储位置**默认为仓库绝对路径加 `-data`，本例为 `/workspace/lumine_server-data`。如需指定其他持久化路径，首次部署前执行 `export LUMINE_DATA_DIR=/mnt/data/lumine_server-data`，之后每个用于部署、检查或运行的新终端都要先导出同样的值。修改变量不会迁移数据。
 - **数据与模型必须位于仓库外**，也不能使用指回仓库的软链接。数据目录下的 `.venv/` 保存推理环境，`.install-cache/` 保存配置与缓存，`.install-cache/deployment.txt` 记录实际版本和安装命令，`logs/server.jsonl` 保存服务日志。系统包仍按系统路径安装。

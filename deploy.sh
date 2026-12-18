@@ -52,7 +52,7 @@ ID= VERSION_ID=
 if [[ -r /etc/os-release ]]; then . /etc/os-release; fi
 printf '\n[2/4] 系统工具和 GPU 检查   %s %s\n' "$ID" "$VERSION_ID"
 missing=()
-for cmd in git curl tar gzip flock python3 pkg-config; do
+for cmd in git curl tar gzip flock tmux python3 pkg-config; do
     if ! command -v "$cmd" >/dev/null; then
         if [[ "$cmd" == flock ]]; then missing+=(util-linux); else missing+=("$cmd"); fi
     fi

@@ -139,7 +139,7 @@ trap 'rm -f -- "$settings" "$report"' EXIT
     nvidia-smi --query-gpu=name,driver_version,memory.total,memory.free --format=csv
     nvcc --version
     if command -v dpkg-query >/dev/null; then
-        dpkg-query -W git curl ca-certificates tar gzip util-linux build-essential gcc g++ make pkg-config \
+        dpkg-query -W git curl ca-certificates tar gzip util-linux tmux build-essential gcc g++ make pkg-config \
             python3 python3-venv cuda-keyring cuda-toolkit-13-0 2>/dev/null || true
     fi
     echo '[Server packages]'

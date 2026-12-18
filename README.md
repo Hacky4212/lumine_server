@@ -81,7 +81,9 @@ From the checkout, start inference using the saved environment and local model. 
 bash run.sh
 ```
 
-The default mode is `quest`. Additional options are `bash run.sh balanced`, `bash run.sh instant` and `bash run.sh compact`. Wait for `Uvicorn running` and keep this terminal open.
+In an interactive SSH terminal, the first run creates a `lumine-server` tmux session and starts inference. Wait for `Uvicorn running`. Press **Ctrl+B**, release, then **d** to detach and leave the server running. Run `bash run.sh` again to reconnect or start after a reboot.
+
+The default mode is `quest`. To change modes, stop Client, press **Ctrl+C** in the server pane, then use `bash run.sh balanced`, `bash run.sh instant` or `bash run.sh compact`. Reconnecting preserves the active mode. Use `bash run.sh --foreground` to bypass tmux.
 
 <details>
 <summary>Manual installation reference · start.sh sampling and modes</summary>

@@ -5,7 +5,7 @@
 | 操作 | 在项目根目录执行 | 结果 |
 |---|---|---|
 | 首次部署或手动更新代码后 | `bash deploy.sh` | 按当前代码准备环境和模型，验证成功后退出 |
-| 日常启动 | `bash run.sh` | 使用本地模型启动推理，前台运行 |
+| 日常启动或重连 | `bash run.sh` | 在 SSH 终端中进入已有 tmux 会话，或创建会话并启动推理 |
 | 只检查当前环境 | `bash deploy.sh --check` | 检查工具、GPU 和已有环境，不安装 |
 | 停服后修复环境 | `bash deploy.sh --repair` | 重新执行依赖安装和检查 |
 
@@ -55,13 +55,27 @@ cd /workspace/lumine_server
 bash run.sh
 ```
 
-保留运行终端，等待模型加载完成并出现 `Uvicorn running`。在云端另开终端检查服务。
+通常只需上面这两行，无需手动执行 `tmux new`。`deploy.sh` 会在部署时补装缺少的 tmux。旧环境如果已有 tmux，更新脚本后可直接使用。
+
+| 场景 | 操作和结果 |
+|---|---|
+| 首次运行或云机重启 | 脚本创建 `lumine-server` 会话并启动推理，等待出现 `Uvicorn running`。云机重启会清空原会话。 |
+| 离开并保持推理 | 按 **Ctrl+B**，松开后按 **d**。SSH 断开后服务可继续运行。 |
+| 重新连接 | 用同一 Linux 用户在项目目录执行 `bash run.sh`。已有会话时只进入，已在其他 tmux 会话中时自动切换。即使传入其他模式，也不会重启正在运行的服务。 |
+| 以前在 `lumine-deploy` 等会话中用旧版 `run.sh` 启动 | 脚本优先回到本项目的推理进程所在窗格。若服务运行在 tmux 外，请到原终端管理，脚本不会再启动一个实例。 |
+| 手动建过空的 `lumine-server` 会话 | 进入后若只有命令提示符，在该会话内回到项目目录再执行一次 `bash run.sh`。脚本不会向已有终端发送按键。 |
+| 正常停服 | 先停游戏客户端，再在推理窗口按 **Ctrl+C**。自动创建的服务窗口会随程序结束。 |
+| 启动失败 | 查看窗口中的错误，看到 `Press Enter` 时按回车关闭该窗口。排除错误后重新运行。 |
+
+在另一个云端终端或离开会话后检查服务。`tmux ls` 只能确认会话是否存在。
 
 ```bash
 curl -fsS http://127.0.0.1:8000/health
 ```
 
 确认返回的 `status` 为 `ok`、`engine` 为 `sash`。可查看 `gpu`、`arch_name`、`gpu_total_mib`、`cpu_slots`、`ram_total_mib`、`omp_num_threads` 和 `max_len`，核对本次启动选择的参数。
+
+需要由其他进程管理服务时用 `bash run.sh --foreground`，也可用 `bash run.sh --foreground compact` 指定模式。标准输入或输出没有连接终端时自动采用前台方式，进程退出时返回原退出码。前台模式与 tmux 模式共用部署锁。
 
 服务监听云端 `127.0.0.1:8000`。已有 SSH 转发可继续用。如需新建，在**本地电脑**终端执行以下命令，按实际情况替换 SSH 登录名、主机地址和端口。保持隧道连接，本地 Client 使用 `http://127.0.0.1:8000`。详见[客户端联调教程](https://github.com/Hacky4212/lumine_client/blob/main/docs/CLOUD_PLAY.zh-CN.md)。
 

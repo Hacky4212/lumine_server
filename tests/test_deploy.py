@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from tests.test_prepare_model import fixture
@@ -41,6 +42,8 @@ class CloudWorkflowTests(unittest.TestCase):
         self.script(self.bin / 'python3.13', 'test "$1" = -c')
         for name in ['git', 'curl', 'apt-get', 'pip', 'uv']:
             self.script(self.bin / name, 'echo "unexpected $0 $*" >> "$TRACE"\nexit 99')
+        if not shutil.which('tmux', path=self.env['PATH']):
+            self.script(self.bin / 'tmux', 'echo "unexpected tmux" >> "$TRACE"\nexit 99')
         self.script(self.bin / 'nvidia-smi', r'''
 case "${1:-}" in
     --query-gpu=compute_cap) echo "${CAP:-8.9}" ;;
@@ -202,6 +205,117 @@ cp "$STUB/py" "$3/bin/python"''')
         for script in ['deploy.sh', 'run.sh']:
             self.assertIn('active', self.invoke(script, ok=False))
         self.assertFalse(self.cache.exists())
+
+    def setup_console(self):
+        if not all(shutil.which(cmd, path='/usr/bin:/bin') for cmd in ('tmux', 'script')):
+            self.skipTest('Requires tmux and util-linux script')
+        # A private socket directory and HOME isolate every test from real sessions.
+        self.env.update(TERM='xterm-256color', TMUX_TMPDIR=str(self.root), HISTFILE='/dev/null')
+        self.addCleanup(self.tmux, 'kill-server')
+        stub = self.bin / 'py'
+        serve = 'echo "SERVE $SERVER_HOST:$PORT" >> "$TRACE"'
+        stub.write_text(stub.read_text().replace(serve, serve + '''
+        echo "GPU=$CUDA_VISIBLE_DEVICES PID=$$" >> "$TRACE"
+        exec "$REAL_PYTHON" -c 'import time; time.sleep(60)' sash.server'''))
+        self.env.update(CUDA_VISIBLE_DEVICES='0')
+        self.deploy()
+        self.trace.write_text('')
+
+    def tmux(self, *args):
+        result = subprocess.run(['tmux', *args], cwd=self.repo, env=self.env, timeout=5,
+                                capture_output=True, text=True)
+        return result.stdout.strip()
+
+    def terminal(self, command='bash run.sh'):
+        proc = subprocess.Popen(['script', '-qec', command, '/dev/null'], cwd=self.repo,
+                                env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+
+        def close():
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=5)
+        self.addCleanup(close)
+        return proc
+
+    def wait_console(self, condition):
+        deadline = time.monotonic() + 6
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail(f"tmux timeout: {self.tmux('ls')}\n{self.tmux('capture-pane', '-p')}\n"
+                          f"{self.trace.read_text()}")
+            time.sleep(0.05)
+
+    def test_concurrent_consoles_and_reconnect_keep_one_server(self):
+        self.setup_console()
+        clients = [self.terminal('bash run.sh compact') for _ in range(2)]
+        self.wait_console(lambda: self.tmux('list-clients', '-F', '#S').splitlines() ==
+                          ['lumine-server'] * 2 and 'PID=' in self.trace.read_text())
+        before = self.trace.read_text()
+        self.assertEqual(before.count('SERVE '), 1)
+        self.assertIn('cloud-auto-compact', before)
+        for client in clients:
+            client.communicate(b'\x02d', timeout=5)
+            self.assertEqual(client.returncode, 0)
+        self.assertIn('active', self.invoke('deploy.sh', ok=False))
+        self.assertIn('active', self.invoke('run.sh', '--foreground', ok=False))
+        client = self.terminal('bash run.sh instant')
+        self.wait_console(lambda: self.tmux('list-clients', '-F', '#S') == 'lumine-server')
+        self.assertEqual(self.trace.read_text(), before)
+        self.tmux('send-keys', '-t', 'lumine-server', 'C-c')
+        self.wait_console(lambda: not self.tmux('ls'))
+        client.communicate(timeout=5)
+        self.assertFalse((self.repo / 'logs').exists())
+
+    def test_reconnect_to_legacy_server_instead_of_empty_session(self):
+        self.setup_console()
+        self.tmux('new-session', '-ds', 'lumine-deploy', 'bash', 'run.sh', '--foreground')
+        self.wait_console(lambda: 'PID=' in self.trace.read_text())
+        self.tmux('new-session', '-ds', 'lumine-server')
+        self.terminal()
+        self.wait_console(lambda: self.tmux('list-clients', '-F', '#S') == 'lumine-deploy')
+        self.assertEqual(self.trace.read_text().count('SERVE '), 1)
+
+    def test_existing_session_is_only_attached(self):
+        self.setup_console()
+        self.tmux('new-session', '-ds', 'lumine-server')
+        self.terminal()
+        self.wait_console(lambda: self.tmux('list-clients', '-F', '#S') == 'lumine-server')
+        self.assertEqual(self.trace.read_text(), '')
+        # The user explicitly starts the server from the existing empty shell.
+        self.tmux('send-keys', '-t', 'lumine-server', 'bash run.sh', 'Enter')
+        self.wait_console(lambda: 'PID=' in self.trace.read_text())
+        self.assertEqual(self.trace.read_text().count('SERVE '), 1)
+
+    def test_startup_failure_is_visible_and_retryable(self):
+        self.setup_console()
+        shard = self.model / 'part-0.safetensors'
+        original = shard.read_bytes()
+        shard.unlink()
+        self.terminal()
+        self.wait_console(lambda: 'Press Enter' in self.tmux('capture-pane', '-p'))
+        self.assertIn('Incomplete model', self.tmux('capture-pane', '-p'))
+        self.assertNotIn('SERVE ', self.trace.read_text())
+        self.tmux('send-keys', '-t', 'lumine-server', 'Enter')
+        self.wait_console(lambda: not self.tmux('ls'))
+        shard.write_bytes(original)
+        self.terminal()
+        self.wait_console(lambda: 'PID=' in self.trace.read_text())
+        self.assertEqual(self.trace.read_text().count('SERVE '), 1)
+
+    def test_switch_from_inside_tmux_and_forward_current_environment(self):
+        self.setup_console()
+        self.tmux('new-session', '-ds', 'other')
+        other = self.root / "data directory's 目录"
+        self.data.rename(other)
+        self.terminal('tmux attach -t other')
+        self.wait_console(lambda: self.tmux('list-clients', '-F', '#S') == 'other')
+        self.tmux('send-keys', '-t', 'other', 'LUMINE_DATA_DIR="' + str(other) +
+                  '" CUDA_VISIBLE_DEVICES=2 bash run.sh', 'Enter')
+        self.wait_console(lambda: self.tmux('list-clients', '-F', '#S') == 'lumine-server'
+                          and 'GPU=2 PID=' in self.trace.read_text())
+        self.assertTrue((other / 'logs/server.jsonl').exists())
+        self.assertFalse(self.data.exists())
 
 
 if __name__ == '__main__':

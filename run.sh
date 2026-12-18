@@ -3,7 +3,13 @@
 set -euo pipefail
 umask 077
 . "$(dirname -- "${BASH_SOURCE[0]}")/tools/cloud-paths.sh"
-usage() { echo 'Usage: bash run.sh [quest|balanced|instant|compact]'; }
+usage() {
+    echo 'Usage: bash run.sh [--foreground] [quest|balanced|instant|compact]'
+    echo 'SSH terminal: join or start lumine-server. Ctrl+B then d detaches.'
+    echo 'Use --foreground to bypass tmux (automatic without a terminal).'
+}
+foreground=0
+if [[ "${1:-}" == --foreground ]]; then foreground=1; shift; fi
 if (( $# > 1 )); then usage; exit 2; fi
 case "${1:-quest}" in
     -h|--help) usage; exit 0 ;;
@@ -11,6 +17,64 @@ case "${1:-quest}" in
     *) usage; exit 2 ;;
 esac
 fail() { printf 'Cannot start: %s\n' "$*" >&2; exit 1; }
+
+join_console() {
+    if [[ -n "${TMUX:-}" ]]; then
+        exec tmux switch-client -t "$1"
+    fi
+    exec tmux attach-session -t "$1"
+}
+
+open_console() {
+    local session=lumine-server proc tty pane error var
+    command -v tmux >/dev/null || fail 'tmux is missing. Run bash deploy.sh or use bash run.sh --foreground.'
+
+    # Older run.sh instances can be in a manually named session (e.g. lumine-deploy).
+    # Only follow the server holding this checkout on fd 9, never an unrelated shell.
+    for proc in /proc/[0-9]*; do
+        [[ "$proc/fd/9" -ef "$LUMINE_APP_DIR" ]] || continue
+        grep -Fzxq 'sash.server' "$proc/cmdline" 2>/dev/null || continue
+        # Keep stdin on the terminal for attach-session.
+        while read -r tty pane <&8; do
+            if [[ "$proc/fd/0" -ef "$tty" ]]; then join_console "$pane"; fi
+        done 8< <(tmux list-panes -a -F '#{pane_tty} #{pane_id}' 2>/dev/null)
+        fail "Server PID ${proc##*/} is active outside this tmux server. Check http://127.0.0.1:8000/health"
+    done
+
+    if tmux has-session -t "=$session" 2>/dev/null; then
+        # A user may have created the session manually and run this in its shell.
+        if [[ -n "${TMUX:-}" && $(tmux display-message -p '#S') == "$session" ]]; then
+            return
+        fi
+        join_console "=$session"
+    fi
+
+    # An existing tmux daemon may predate this SSH login and the chosen data/GPU.
+    local -a options=(-d -s "$session" -c "$LUMINE_APP_DIR")
+    for var in LUMINE_DATA_DIR PATH LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES MAX_JOBS; do
+        if [[ -v "$var" ]]; then options+=(-e "$var=${!var}"); fi
+    done
+    # Supply the command at creation time only. If another login wins the race,
+    # join its session without sending keystrokes or starting a second process.
+    if ! error=$(tmux new-session "${options[@]}" bash -c '
+        bash ./run.sh --foreground "$1" || {
+            status=$?
+            if (( status != 130 )); then
+                read -r -p "Server exited ($status). Press Enter to close this window. "
+            fi
+            exit "$status"
+        }
+    ' bash "$1" 2>&1); then
+        tmux has-session -t "=$session" 2>/dev/null || fail "$error"
+    fi
+    join_console "=$session"
+}
+
+if (( ! foreground )) && [[ -t 0 && -t 1 ]]; then
+    open_console "${1:-quest}"
+fi
+
+# Only the serving process owns the lock, never an attaching SSH client.
 exec 9< "$LUMINE_APP_DIR"
 flock -n 9 || fail 'Another deployment or server is active in this directory.'
 [[ -x "$LUMINE_DATA_DIR/.venv/bin/python" && -s "$cache/launch.env" ]] || fail 'Run bash deploy.sh first.'
