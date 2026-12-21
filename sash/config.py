@@ -59,6 +59,12 @@ SETTINGS: tuple[Setting, ...] = (
     _s("MODEL_PATH", "path", None, MODEL,
        "Local checkpoint directory (config.json, safetensors, tokenizer). Required to serve.",
        "本地模型检查点目录，包含 config.json、safetensors 权重和分词器。启动服务时必须提供。"),
+    _s("MODEL_VERSION_MODE", "str", "sampled", MODEL,
+       "Checkpoint ID in /health and the startup log. sampled reads up to 192 KiB per weight shard. "
+       "full hashes all shard bytes once at startup. off disables the ID.",
+       "在 /health 和启动日志中报告模型版本。sampled 每个权重分片最多抽读 192 KiB。"
+       "full 启动时读取全部分片计算哈希。off 关闭模型标识。",
+       choices=("sampled", "full", "off")),
     _s("MAX_LEN", "int", "131072", MODEL, "KV cache capacity in tokens.",
        "KV 缓存容量，以 token 数计。"),
     _s("TRAIN_LEN", "int", "131072", MODEL,

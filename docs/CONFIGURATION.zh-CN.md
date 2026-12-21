@@ -89,6 +89,12 @@ MODEL_PATH=/path/to/local/model MAX_LEN=131072 bash start.sh --port 8000
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">本地模型检查点目录，包含 config.json、safetensors 权重和分词器。启动服务时必须提供。</td>
     </tr>
     <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">MODEL_<wbr>VERSION_<wbr>MODE</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">sampled</code> | <code style="white-space: normal; overflow-wrap: anywhere;">full</code> | <code style="white-space: normal; overflow-wrap: anywhere;">off</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">sampled</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">在 /<wbr>health 和启动日志中报告模型版本。sampled 每个权重分片最多抽读 192 KiB。full 启动时读取全部分片计算哈希。off 关闭模型标识。</td>
+    </tr>
+    <tr>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">MAX_<wbr>LEN</code></td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">int</td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">131072</code></td>

@@ -51,7 +51,7 @@ open_console() {
 
     # An existing tmux daemon may predate this SSH login and the chosen data/GPU.
     local -a options=(-d -s "$session" -c "$LUMINE_APP_DIR")
-    for var in LUMINE_DATA_DIR PATH LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES MAX_JOBS; do
+    for var in LUMINE_DATA_DIR PATH LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES MAX_JOBS MODEL_VERSION_MODE; do
         if [[ -v "$var" ]]; then options+=(-e "$var=${!var}"); fi
     done
     # Supply the command at creation time only. If another login wins the race,

@@ -79,6 +79,8 @@ class EndpointTests(unittest.TestCase):
             tokenizer=object(),
         )
         ns.update(GraphExecutor=Mock(return_value=ex), _warmup_and_arm_executor=Mock())
+        version = {"model_version": "sampled-sha256-v1:" + "a" * 64, "model_version_scope": "sampled"}
+        ns.update(checkpoint_version=Mock(return_value=dict(version)), server_revision=Mock(return_value="abc1234"))
         with (
             patch.object(ns["engine"], "load_weights"),
             patch.object(ns["AutoProcessor"], "from_pretrained", return_value=processor),
@@ -90,6 +92,12 @@ class EndpointTests(unittest.TestCase):
             ns["init_engine"]()
             get_properties.assert_called_once_with(1)
             report = asyncio.run(ns["health"]())
+            for result in (report, asyncio.run(ns["health"]())):
+                self.assertEqual(result["server_revision"], "abc1234")
+                self.assertEqual(result["model_version"], version["model_version"])
+                self.assertEqual(result["model_version_scope"], "sampled")
+            ns["checkpoint_version"].assert_called_once()
+            ns["server_revision"].assert_called_once()
             self.assertEqual(report["gpu"], "Selected NVIDIA GPU")
             self.assertEqual(report["gpu_total_mib"], 48 * 1024)
             self.assertGreaterEqual(report["cpu_slots"], 1)

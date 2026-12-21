@@ -54,6 +54,8 @@ from sash.protocol.action_only import (
 )
 from sash import special_tokens
 from sash.host_resources import detect_host
+from sash.model_version import checkpoint_version
+from sash.provenance import server_revision
 from sash.special_tokens import (
     ACTION_START_ID,
     IMAGE_PAD_ID,
@@ -196,6 +198,7 @@ def _event_summary(e: dict) -> str:
 _weights = None
 _executor: GraphExecutor | None = None
 _gpu_info: dict = {}
+_version_info: dict = {"model_version": None, "model_version_scope": None, "server_revision": None}
 _processor = None
 _ip = None                     # the checkpoint's image processor
 _ps = _ms = _tps = 0           # patch, merge and temporal patch sizes
@@ -226,6 +229,7 @@ def _describe_gpu(device: torch.device) -> dict:
 def init_engine() -> None:
     """Load weights, build the CUDA-graph executor and warm it up (TP rank 0)."""
     global _weights, _executor, _gpu_info, _processor, _ip, _ps, _ms, _tps, _ev
+    global _version_info
     print(f"Loading weights from {MODEL_PATH} ...", flush=True)
     _weights = engine.load_weights(MODEL_PATH)
     _executor = GraphExecutor(_weights)
@@ -238,6 +242,9 @@ def init_engine() -> None:
     _ps, _ms, _tps = _ip.patch_size, _ip.merge_size, _ip.temporal_patch_size
     _ev = [torch.cuda.Event(enable_timing=True) for _ in range(5)]
     special_tokens.validate(_processor.tokenizer)
+    # Capture the loaded deployment once. Health polls must not touch disk or run Git.
+    _version_info = checkpoint_version(MODEL_PATH, config.get_str("MODEL_VERSION_MODE"))
+    _version_info["server_revision"] = server_revision()
     if getattr(_executor, "_tp2_coord", None) is not None:
         import atexit
         atexit.register(_executor._tp2_coord.shutdown)
@@ -2374,6 +2381,7 @@ async def health():
         return {
             "status":        "ok",
             "engine":        ENGINE,
+            **_version_info,
             "busy":          busy,
             "action_only_supported": True,
             "action_only_protocol_version": ACTION_ONLY_PROTOCOL_VERSION,
@@ -2609,6 +2617,7 @@ def main():
         "force_thinking_steps": _force_thinking_steps,
         "run_note":        args.run_note,
         "git_commit":      _git_commit(),
+        **_version_info,
         "pid":        os.getpid(),
         **{
             k: triton_jit_guard.snapshot()[k]

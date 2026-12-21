@@ -44,7 +44,7 @@ A reply contains an optional thought followed by one action covering **six 33 ms
 <|thought_start|>…<|thought_end|><|action_start|>dx dy wheel<|action_sep|>keys<|action_sep|>…<|action_sep|>keys<|action_end|>
 ```
 
-`dx dy wheel` is the total mouse movement over the six slices; each slice lists the keys held. `sash.protocol.action_validation.parse_output(reply)` returns `(thought, actions)` or raises `ValueError` for an invalid reply.
+`dx dy wheel` gives the totals for the batch. X/Y motion spans all six slices. Wheel clicks span the one to six supplied keyboard slices. Signed remainders go to the earliest slices, one unit each. Omitted slices have X/Y motion, no keys and no wheel clicks. `sash.protocol.action_validation.parse_output(reply)` returns `(thought, actions)` or raises `ValueError` for an invalid reply.
 
 ## 3. Manage the Session
 
@@ -65,3 +65,12 @@ A changed system prompt, `POST /reset`, or 10 seconds of inactivity by default s
 For the rank serving the HTTP API (`tp_rank`), `/health` and the startup log report `gpu` (name), `gpu_device_index` (process-local CUDA or HIP index), `gpu_uuid`, and `gpu_pci_address` (PCI domain, bus and slot). The UUID and PCI address can be `null` when the runtime does not provide them.
 
 </details>
+
+## 4. Track model and server versions
+
+`GET /health` and the startup log expose three optional fields computed once at startup. Older servers may omit them.
+
+- `server_revision` is the full Git commit for a clean runtime, `<commit>+dirty:<digest>` for local runtime changes or `source:<digest>` for an archive or missing Git revision. The SHA-256 digest covers relative paths and newline-normalized contents of runtime sources, launch scripts and bundled protocol assets. Unreadable sources yield `unknown`. The original startup log field `git_commit` keeps its `git describe --always --dirty` behavior.
+- `model_version` identifies the checkpoint by a sorted manifest of filenames, sizes and content hashes. Moving the entire directory preserves the ID. `model_version_scope` describes coverage.
+- The default `MODEL_VERSION_MODE=sampled` hashes model metadata and samples up to 192 KiB per weight shard across the beginning, middle and end. A `sampled-sha256-v1:` fingerprint can miss changes outside those ranges.
+- For a full comparison, stop the server and start it with `MODEL_VERSION_MODE=full bash run.sh`. A `full-sha256-v1:` ID includes every byte of each weight shard and costs one extra read at startup. Both model fields are `null` if the mode is `off` or the files cannot be read.

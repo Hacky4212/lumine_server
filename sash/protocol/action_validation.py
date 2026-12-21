@@ -100,11 +100,16 @@ FORMAT_MAPPING = {
 }
 
 
+def split_evenly(total, chunk_count):
+    """Preserve the signed total, assigning the remainder to the first slices."""
+    base, remainder = divmod(abs(total), chunk_count)
+    direction = 1 if total >= 0 else -1
+    return [direction * (base + (index < remainder)) for index in range(chunk_count)]
+
+
 def split_scroll(wheel, chunk_count):
-    """Distribute discrete wheel clicks without dropping fractional chunks."""
-    clicks, remainder = divmod(abs(wheel), chunk_count)
-    direction = 1 if wheel >= 0 else -1
-    return [direction * (clicks + (index < remainder)) for index in range(chunk_count)]
+    """Keep the original public wheel helper and its keyword arguments."""
+    return split_evenly(wheel, chunk_count)
 
 
 def _strip_qwen_thinking(text):
@@ -139,10 +144,11 @@ def _mouse_components(text, *, max_mouse_delta=MAX_MOUSE_DELTA, max_wheel_delta=
     return values
 
 
-def _mouse_slices(values, movement_chunks, scroll_chunks):
-    mouse_xy = tuple((1 if value >= 0 else -1) * (abs(value) // movement_chunks)
-                     for value in values[:2])
-    return [(*mouse_xy, scroll) for scroll in split_scroll(values[2], scroll_chunks)]
+def _mouse_slices(values, scroll_chunks):
+    """X/Y span the full batch. Wheel clicks span the supplied keyboard slices."""
+    dx, dy, wheel = values
+    scrolls = split_scroll(wheel, scroll_chunks) + [0] * (NUM_CHUNK - scroll_chunks)
+    return list(zip(split_evenly(dx, NUM_CHUNK), split_evenly(dy, NUM_CHUNK), scrolls))
 
 
 def parse_keyboard(keyboard):
@@ -159,9 +165,9 @@ def parse_output(raw_string, *, max_mouse_delta=MAX_MOUSE_DELTA, max_wheel_delta
     """Return a thought and six safe action slices, or raise ``ValueError``.
 
     Only <|action_sep|> separates slices. One through six keyboard slices are
-    accepted; missing slices become no-ops. Extra slices, multiple action blocks,
-    incomplete blocks, out-of-range deltas, unknown keys, and trailing text are
-    rejected instead of being silently interpreted as keyboard input.
+    accepted. Missing slices carry X/Y motion without keys or wheel clicks.
+    Extra slices, multiple action blocks, incomplete blocks, out-of-range
+    deltas, unknown keys and trailing text are rejected.
     """
     if not isinstance(raw_string, str):
         raise ValueError("Model output must be a string")
@@ -179,11 +185,9 @@ def parse_output(raw_string, *, max_mouse_delta=MAX_MOUSE_DELTA, max_wheel_delta
     mouse_values = _mouse_components(
         parts[0], max_mouse_delta=max_mouse_delta, max_wheel_delta=max_wheel_delta,
     )
-    mouse_slices = _mouse_slices(mouse_values, NUM_CHUNK, len(slices))
-    actions = []
-    for keyboard, mouse in zip(slices, mouse_slices):
-        actions.append((mouse, parse_keyboard(keyboard)))
-    actions.extend(((0, 0, 0), []) for _ in range(NUM_CHUNK - len(actions)))
+    keyboards = [parse_keyboard(keyboard) for keyboard in slices]
+    keyboards.extend([] for _ in range(NUM_CHUNK - len(keyboards)))
+    actions = list(zip(_mouse_slices(mouse_values, len(slices)), keyboards))
 
     thought = (_strip_qwen_thinking(thought)
                .replace("<|im_start|>", "")
