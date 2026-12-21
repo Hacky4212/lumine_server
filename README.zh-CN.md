@@ -5,6 +5,8 @@
 
 为基于 Qwen3.5-9B 的 Lumine 2 提供实时推理与 OpenAI 兼容接口。通过 **SASH（Sliding-And-Sawtooth Hybrid）推理**维护情节历史与近期历史，支持长时间连续游戏。
 
+**训练样本验收**　使用 [离线数据包校验工具](docs/VALIDATE_DATASET.zh-CN.md) 检查第二阶段客户端产生的训练集和验证集。无需启动推理服务或加载权重。
+
 **云端单卡部署**　手动拉好 Server 后，在 Linux 云机进入项目目录。以下假定代码位于 `/workspace/lumine_server`。游戏和 [Client](https://github.com/Hacky4212/lumine_client/blob/main/README.zh-CN.md) 在本地 Windows 运行。
 
 ```bash
