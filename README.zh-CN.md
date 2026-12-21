@@ -7,6 +7,8 @@
 
 **训练样本验收**　使用 [离线数据包校验工具](docs/VALIDATE_DATASET.zh-CN.md) 检查第二阶段客户端产生的训练集和验证集。无需启动推理服务或加载权重。
 
+**可选微调与对比**　按[第三阶段操作指南](docs/FINETUNE.zh-CN.md)使用客户端菜单 13 导出的数据，在停服期间执行 `bash finetune.sh` 训练动作 LoRA、生成独立候选模型并做配对验证。原部署和启动命令保持不变，候选需手动选择。
+
 **云端单卡部署**　手动拉好 Server 后，在 Linux 云机进入项目目录。以下假定代码位于 `/workspace/lumine_server`。游戏和 [Client](https://github.com/Hacky4212/lumine_client/blob/main/README.zh-CN.md) 在本地 Windows 运行。
 
 ```bash
