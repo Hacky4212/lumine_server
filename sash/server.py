@@ -36,6 +36,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -2008,6 +2009,17 @@ def _stream_chat_sync(
 app = FastAPI()
 
 
+def _case_trace(headers):
+    """Accept one opaque run ID and a step. Never echo free-form case text."""
+    key = "x-evaluation-case-trace"
+    if key not in headers:
+        return None
+    values = headers.getlist(key) if hasattr(headers, "getlist") else [headers[key]]
+    if len(values) == 1 and isinstance(values[0], str):
+        return re.fullmatch(r"([0-9a-f]{32})\.([1-9]|[1-4][0-9]|50)", values[0])
+    return None
+
+
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     t_parse = time.perf_counter()
@@ -2102,6 +2114,8 @@ async def chat_completions(request: Request):
 
     t0 = time.perf_counter()
     try:
+        trace = _case_trace(request.headers)
+        case_fields = {"case_run_id": trace[1], "case_step": int(trace[2])} if trace else {}
         predecoded = await _predecode_user_image_maybe_async(cur_user)
         image_predecode_ms = (time.perf_counter() - t0) * 1000
 
@@ -2158,6 +2172,7 @@ async def chat_completions(request: Request):
                     _emit({
                         "event":          "request",
                         "request_id":     request_id,
+                        **case_fields,
                         "generated_token_ids": extras_local.get("generated_token_ids"),
                         "mtp_phase_metrics": extras_local.get("mtp_phase_metrics"),
                         "phase_decode_timing": extras_local.get("phase_decode_timing"),
@@ -2310,6 +2325,8 @@ async def chat_completions(request: Request):
     )
     response.headers["X-Evaluation-Timing"] = json.dumps(transport_timing, separators=(",", ":"))
     response.headers["X-Evaluation-Request-Id"] = request_id
+    if trace:
+        response.headers["X-Evaluation-Case-Trace"] = trace[0]
     return response
 
 

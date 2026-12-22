@@ -119,21 +119,68 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(report, {"gpu": "AMD GPU", "gpu_uuid": None, "gpu_device_index": 0,
                                   "gpu_pci_address": None})
 
+    @staticmethod
+    def _fake_handle(messages, max_tokens, parse_ms=0.0, action_only=False):
+        return ACTION, {
+            "pos_before": 12, "kv_before": 12, "n_cached": 1, "image_wh": None,
+            "n_prefill_tok": 10, "n_image_tok": 0, "n_generated": 8,
+            "finish_reason": "stop", "tail_unbacked": False, "n_evicted": 0,
+            "cold_start": False, "forced_thinking": False, "started_thinking": False,
+            "steps_since_thinking": 1, "accept_rate": 0.9, "slot_accept_rates": [0.9],
+            "n_steps": 3, "parse_ms": 0.1, "prepare_ms": 0.1, "preprocess_ms": 0.1,
+            "prefill_ms": 1.0, "decode_ms": 1.0, "close_ms": 0.1,
+        }
+
+    def test_case_trace_is_request_local_and_only_annotates_nonstreaming_requests(self):
+        from starlette.datastructures import Headers
+
+        ns, state, _, _ = self._build_http_env()
+        ns["_handle_chat"] = self._fake_handle
+        header = "x-evaluation-case-trace"
+        run = "1234567890abcdef" * 2
+
+        async def check(values, step=None, stream=False):
+            ns["_emit"].reset_mock()
+            request = FakeRequest({"messages": [{"role": "user", "content": "frame"}], "stream": stream})
+            request.headers = Headers(raw=[(b"x-evaluation-request-id", b"req-1")] +
+                                      [(header.encode(), value.encode()) for value in values])
+            response = await ns["chat_completions"](request)
+            self.assertEqual(response.status_code, 200)
+            if stream:
+                chunks = [c async for c in response.body_iterator]
+                self.assertIn(ACTION, chunks[0].decode())
+            else:
+                self.assertEqual(response.headers["X-Evaluation-Request-Id"], "req-1")
+                self.assertEqual(json.loads(response.body)["choices"][0]["message"]["content"], ACTION)
+                self.assertNotIn(run.encode(), response.body)
+            event, = [c.args[0] for c in ns["_emit"].call_args_list if c.args[0].get("event") == "request"]
+            if step is not None:
+                self.assertEqual(response.headers[header], values[0])
+                self.assertEqual(event["case_run_id"], run)
+                self.assertEqual(event["case_step"], step)
+                self.assertIs(type(event["case_step"]), int)
+            else:
+                self.assertNotIn(header, response.headers)
+                self.assertNotIn("case_run_id", event)
+                self.assertNotIn("case_step", event)
+            self.assertNotIn(run, str(state.history))
+
+        async def scenario():
+            for step in (1, 9, 10, 49, 50):
+                await check([f"{run}.{step}"], step)
+            await check([])
+            await check([run + ".1"], stream=True)
+            await check([run + ".1", run + ".2"])
+            for bad in ("", run, run + ".01", run + ".0", run + ".51", run + ".-1", run + ".1\n",
+                        run.upper() + ".1", run[1:] + ".1", run + "a.1", run + ".1 extra", run + ".1.1"):
+                with self.subTest(trace=bad):
+                    await check([bad])
+
+        asyncio.run(scenario())
+
     def test_concurrent_chat_reset_get_409_while_health_is_lock_free_during_sse(self):
         ns, state, ex, HTTPException = self._build_http_env()
-
-        def fake_handle(messages, max_tokens, parse_ms=0.0, action_only=False):
-            return ACTION, {
-                "pos_before": 12, "kv_before": 12, "n_cached": 1, "image_wh": None,
-                "n_prefill_tok": 10, "n_image_tok": 0, "n_generated": 8,
-                "finish_reason": "stop", "tail_unbacked": False, "n_evicted": 0,
-                "cold_start": False, "forced_thinking": False, "started_thinking": False,
-                "steps_since_thinking": 1, "accept_rate": 0.9, "slot_accept_rates": [0.9],
-                "n_steps": 3, "parse_ms": 0.1, "prepare_ms": 0.1, "preprocess_ms": 0.1,
-                "prefill_ms": 1.0, "decode_ms": 1.0, "close_ms": 0.1,
-            }
-
-        ns["_handle_chat"] = fake_handle
+        ns["_handle_chat"] = self._fake_handle
 
         async def _scenario():
             # Start an SSE stream and advance one chunk so both slot & inference locks are held.

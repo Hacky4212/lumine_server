@@ -5,6 +5,8 @@
 
 为基于 Qwen3.5-9B 的 Lumine 2 提供实时推理与 OpenAI 兼容接口。通过 **SASH（Sliding-And-Sawtooth Hybrid）推理**维护情节历史与近期历史，支持长时间连续游戏。
 
+**MIR M 用例 Demo**　已部署的服务器先停服，在仓库目录执行 `git pull --ff-only`，再用 `bash run.sh quest` 重启。游戏电脑更新客户端后打开评估菜单 17。要定位某次交付的异常，可在服务端数据目录的 `logs/server.jsonl` 中按 `case_run_id` 和 `case_step` 查找对应的非流式推理请求，再用 `request_id` 匹配客户端记录。未携带有效用例标识的请求沿用原日志格式。
+
 **训练样本验收**　使用 [离线数据包校验工具](docs/VALIDATE_DATASET.zh-CN.md) 检查第二阶段客户端产生的训练集和验证集。无需启动推理服务或加载权重。
 
 **可选微调与对比**　按[第三阶段操作指南](docs/FINETUNE.zh-CN.md)使用客户端菜单 13 导出的数据，在停服期间执行 `bash finetune.sh` 训练动作 LoRA。用 `bash run.sh --candidate "$out" quest` 临时试跑，停止后 `bash run.sh` 仍会加载原模型。人工确认发布与回退使用 `bash model-release.sh`，日常部署和启动不变。
