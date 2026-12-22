@@ -8,6 +8,7 @@ bash finetune.sh --dataset DIR --check
 bash finetune.sh --dataset DIR --output NEW_DIR [--base DIR] [--adapter-only | --compare-only CANDIDATE]
                   [--rank 8] [--alpha 16] [--lr 0.0001] [--epochs 1] [--accumulate 4] [--seed 42]
                   [--max-steps 0] [--max-length 4096] [--max-new-tokens 128] [--device cuda|cpu]
+                  [--context-steps 0]
 默认读取最近一次部署的模型。仅进行离线操作，完成后不切换服务。详见 docs/FINETUNE.zh-CN.md。
 EOF
     exit 0

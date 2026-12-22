@@ -19,7 +19,7 @@ python tools/prepare_model.py --check --model-dir /data/candidates/model-01
 
 只有结构检查、指纹和 MTP 校验全部通过后，工具才将临时副本发布到目标目录。出现非有限值、溢出、零增量或舍入后完整指纹没有变化时会失败。成功时 **merge.json** 记录 base_version、model_version、adapter_sha256、适配器清单摘要、目标模块和各 MTP 张量摘要。
 
-摘要用于核对内容一致性。请使用来源可信的基础模型和适配器。导出工具不会下载模型、启动服务或切换线上权重。结构检查通过后，仍需在隔离环境验证实际推理、动作质量和 MTP 表现。
+摘要用于核对内容一致性。请使用来源可信的基础模型和适配器。导出工具不会下载模型、启动服务或切换线上权重。单独合并的候选需保留 `merge.json`，先用 `finetune.sh --compare-only` 做独立验证，再按[复测与回退说明](FINETUNE.zh-CN.md)用 `bash run.sh --candidate "$compare" quest` 在前台试跑。传入对比输出目录，保留日常启动配置。
 
 在仓库根目录运行合成分片测试。
 

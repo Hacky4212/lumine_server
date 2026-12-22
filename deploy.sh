@@ -16,6 +16,7 @@ bash deploy.sh [--model-dir DIR] [--source auto|hf|modelscope|local] [--check] [
 --repair      再次执行依赖安装和检查
 --model-dir   指定仓库以外的模型目录
 --source      auto 自动选择下载源，local 只使用已有模型
+候选试跑使用 bash run.sh --candidate 训练输出目录 quest，会保留原启动配置。
 需要运行时单独执行 bash run.sh
 EOF
 }
@@ -85,6 +86,9 @@ if (( check )); then
         "$py" -V
         "$py" -B -m pip check
         "$py" -B tools/prepare_model.py --check --model-dir "$model"
+        if [[ "$model" == "${LUMINE_MODEL_PATH:-}" && -n "${LUMINE_APPROVED_VERSION:-}" ]]; then
+            check_release --base "$model" --approved "$LUMINE_APPROVED_VERSION" || die 'Approved model changed.'
+        fi
     else
         echo 'Server Python environment not yet installed.'
     fi

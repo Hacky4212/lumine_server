@@ -12,7 +12,8 @@ python -B tools/validate_dataset.py --dataset /data/selected
 
 - `manifest.json` 采用 `lumine2.dataset.v1`，`counts` 给出 `train` 和 `validation` 的行数，`sha256` 按文件名给出两个 JSONL 文件的原始字节摘要。`train.jsonl` 至少一条，`validation.jsonl` 可为空文件。额外审计文件不参加验收。
 - 每行是一个 UTF-8 的 `lumine2.sample.v1` 对象。仅接收已复核、标记成功的人工示范或纠错，核对任务、判定来源、游戏、指令、分组、片段和帧序号。
-- 复用服务端动作解析器。动作必须是无思考的六片标准格式，只允许 `LB RB MB W A S D G`。`key_slices` 逐片匹配解析后的键名。`raw_delta` 的前两项为总位移，第三项为滚轮格数乘以 120。
+- 复用服务端动作解析器。动作必须是无思考的六片标准格式，只允许 `LB RB MB W A S D G U`。`key_slices` 逐片匹配解析后的键名。`raw_delta` 的前两项为总位移，第三项为滚轮格数乘以 120。按键必须在该片段实际采集范围内。旧数据仍受支持，未声明采集 U 的旧记录不能使用 U。
+- 空操作默认拒收。仅限手动复核成功、明确标记 `wait_reason`（`navigation`、`combat` 或 `response`）的完整 200 毫秒窗口。须有同一片段内较早的真人操作，确认键鼠已释放，输入与结果图不同。MIR M 需包含 U 键采集。每段最多 3 个等待窗口，审核备注不参与训练。
 - 输入和结果均使用 `images/<小写 SHA-256>.jpg`。检查文件哈希和 JPEG 完整解码，拒绝路径越界、符号链接、目录连接和硬链接。
 - 同一片段只能属于一个分组，片段内帧序号不得重复。训练和验证不能共享分组、片段或任一角色的图片。游戏、指令、输入图片摘要相同的记录，无论动作重复还是冲突都拒收。
 

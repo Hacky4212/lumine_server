@@ -21,7 +21,12 @@ from sash.special_tokens import ACTION_END, ACTION_SEP, ACTION_START
 
 SPLITS = ("train", "validation")
 HEX = re.compile(r"[0-9a-f]{64}")
-KEYS = frozenset(("LB", "RB", "MB", "W", "A", "S", "D", "G"))
+BUTTONS = ("LMB", "RMB", "MMB")
+BASE_KEYS = ("w", "a", "s", "d", "g")
+GAME_KEYS = BASE_KEYS + ("u",)
+KEYS = frozenset(("LB", "RB", "MB", *(key.upper() for key in GAME_KEYS)))
+WAIT_REASONS = ("navigation", "combat", "response")
+WAIT_LIMIT = 3
 
 
 class DatasetError(ValueError):
@@ -92,7 +97,24 @@ def check_action(row):
     keys = [held for _, held in frames]
     require(row.get("key_slices") == keys, "key_slices 与 action 不一致")
     dx, dy, wheel = map(sum, zip(*(mouse for mouse, _ in frames)))
-    require(any(keys) or dx or dy or wheel, "禁止空操作样本")
+    controls = row.get("controls")
+    if "controls" in row:
+        require(isinstance(controls, list)
+                and tuple(controls) in (BUTTONS, BUTTONS + BASE_KEYS, BUTTONS + GAME_KEYS)
+                and all(set(slot).issubset(controls) for slot in keys), "按键超出声明的采集范围")
+    elif any("u" in slot for slot in keys):
+        raise DatasetError("按键 U 需要支持该键的采集记录")
+    if any(keys) or dx or dy or wheel:
+        require("wait_reason" not in row, "等待样本存在实际操作")
+    else:
+        require(row.get("wait_reason") in WAIT_REASONS, "禁止空操作样本，除非有明确的人工等待标签")
+        start, end = row.get("start_ms"), row.get("end_ms")
+        require(row.get("decision") == "manual" and row.get("held_before") == row.get("held_after") == []
+                and row.get("image_sha256") != row.get("result_sha256")
+                and controls and "g" in controls and (row.get("game") != "mirm_cn" or "u" in controls)
+                and all(type(t) in (int, float) and 0 <= t < 1e12 for t in (start, end))
+                and round(end * 1000) - round(start * 1000) == 200000,
+                "等待样本缺少人工确认、连续输入或状态变化证据")
     delta = row.get("raw_delta")
     require(isinstance(delta, list) and all(type(v) is int for v in delta)
             and delta == [dx, dy, wheel * 120], "raw_delta 与 action 的位移或滚轮不一致")
@@ -122,6 +144,8 @@ class Inventory:
         self.clip_groups = {}
         self.ticks = set()
         self.samples = {}
+        self.first_action = {}
+        self.wait_counts = {}
 
     def add(self, row, split):
         require(row.get("schema") == "lumine2.sample.v1", "样本 schema 不支持")
@@ -138,6 +162,12 @@ class Inventory:
         require(type(tick) is int and tick >= 0, "tick 必须是非负整数")
         action = check_action(row)
         group, clip = row["group_id"], row["clip_id"]
+        if "wait_reason" in row:
+            self.wait_counts[clip] = self.wait_counts.get(clip, 0) + 1
+            require(self.first_action.get(clip, tick) < tick and self.wait_counts[clip] <= WAIT_LIMIT,
+                    "等待窗口必须在同一片段的真人操作之后，且不能超过数量上限")
+        elif any(row["key_slices"]):
+            self.first_action[clip] = min(tick, self.first_action.get(clip, tick))
         require(self.clip_groups.setdefault(clip, group) == group, "同一 clip_id 对应不同 group_id")
         require(self.group_splits.setdefault(group, split) == split, "group_id 或 clip_id 跨集合泄漏")
         for field, sha_key in (("image", "image_sha256"), ("result_image", "result_sha256")):

@@ -1,5 +1,6 @@
 """Exercise the two real cloud entrypoints offline with a tiny local checkpoint."""
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ import time
 import unittest
 
 from tests.test_prepare_model import fixture
+from sash.model_version import checkpoint_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,6 +33,7 @@ class CloudWorkflowTests(unittest.TestCase):
         for name, data in fixture().items():
             (self.model / name).write_bytes(data)
         for name in ['deploy.sh', 'run.sh', 'start-auto.sh', 'start-cloud.sh', 'start.sh',
+                     'model-release.sh', 'tools/model_release.py', 'sash/model_version.py',
                      'tools/cloud-paths.sh', 'pyproject.toml', 'sash/assets/default_prompt.txt',
                      'README.md', 'LICENSE', 'tools/deploy-env.sh', 'tools/prepare_model.py', 'docs/Server环境工具与安装命令.txt']:
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -60,8 +63,8 @@ printf 'LUMINE_CUDA_HOME=%q\n' "$HOME" > .install-cache/cuda.env''')
         self.script(self.bin / 'py', r'''
 echo "PY $*" >> "$TRACE"
 case "$*" in
-    *tools/prepare_model.py*) exec "$REAL_PYTHON" "$@" ;;
-    '-m pip check'|'-m pip list --format=freeze'|-V|'-c '*) exit 0 ;;
+    *tools/prepare_model.py*|*tools/model_release.py*) exec "$REAL_PYTHON" "$@" ;;
+    '-B -m pip check'|'-m pip check'|'-m pip list --format=freeze'|-V|'-c '*) exit 0 ;;
     '-') cat >/dev/null ;;
     '- '*) cat >/dev/null; test "${FAIL_TOKENS:-0}" != 1 ;;
     '-m sash.check_install --smoke'|'-m sash.check_install') exit 0 ;;
@@ -70,6 +73,7 @@ case "$*" in
         [[ "$HF_HUB_OFFLINE" == 1 && -z "${MODEL_REPO:-}" && -f "$MODEL_PATH/config.json" ]]
         [[ "$PWD" == "$LUMINE_DATA_DIR/logs" ]]
         echo test > server.jsonl
+        echo "MODEL $MODEL_PATH scope=${MODEL_VERSION_MODE:-default}" >> "$TRACE"
         echo "SERVE $SERVER_HOST:$PORT" >> "$TRACE" ;;
     *) echo "unexpected python $*" >> "$TRACE"; exit 98 ;;
 esac''')
@@ -87,6 +91,88 @@ esac''')
 
     def deploy(self):
         self.invoke('deploy.sh', '--source', 'local', '--model-dir', self.model)
+
+    def candidate(self):
+        self.deploy()
+        self.run_dir = self.root / "候选 '$(false)"
+        self.new = self.run_dir / "candidate"
+        shutil.copytree(self.model, self.new)
+        shard = self.new / "part-0.safetensors"
+        shard.write_bytes(shard.read_bytes()[:-1] + b"\1")
+        base = checkpoint_version(self.model, "full")["model_version"]
+        self.version = checkpoint_version(self.new, "full")["model_version"]
+        pair = dict(base_version=base, model_version=self.version)
+        dataset = 'a' * 64
+        (self.new / "merge.json").write_text(json.dumps(dict(schema="lumine2.merge.v1", **pair)))
+        (self.run_dir / "complete.json").write_text(json.dumps(dict(
+            schema="lumine2.training_result.v1", compared=True, auto_deployed=False, dataset_id=dataset, **pair)))
+        (self.run_dir / "plan.json").write_text(json.dumps(dict(
+            schema="lumine2.tuning.v1", base_version=base, settings={},
+            dataset=dict(dataset_id=dataset, counts=dict(validation=1)))))
+        (self.run_dir / "comparison.json").write_text(json.dumps(dict(
+            schema="lumine2.offline_comparison.v1", dataset_id=dataset, pairs=[{}], **pair,
+            overall=dict(baseline=dict(samples=1), candidate=dict(samples=1)))))
+        self.launch = self.cache / "launch.env"
+        self.saved = self.launch.read_bytes()
+
+    def test_trial_is_ephemeral_and_cannot_implicitly_deploy(self):
+        self.candidate()
+        self.invoke('deploy.sh', '--source', 'local', '--model-dir', self.new, ok=False)
+        self.invoke('run.sh', '--candidate', self.run_dir, 'balanced')
+        self.assertEqual(self.launch.read_bytes(), self.saved)
+        self.assertIn(f'MODEL {self.new} scope=full', self.trace.read_text())
+        self.assertIn('cloud-auto-balanced', self.trace.read_text())
+        self.invoke('run.sh')
+        self.assertIn(f'MODEL {self.model} scope=default', self.trace.read_text())
+        self.assertFalse(list(self.cache.glob('restore-*')))
+
+    def test_promotion_and_redeploy_preserve_full_restore_point(self):
+        self.candidate()
+        self.invoke('model-release.sh', 'promote', self.run_dir, self.version)
+        self.assertNotIn('SERVE ', self.trace.read_text())
+        (self.data / '.venv/bin/python').unlink()
+        (self.data / '.venv/pyvenv.cfg').touch()
+        self.invoke('deploy.sh', '--repair')
+        self.invoke('deploy.sh')
+        self.invoke('deploy.sh', '--check')
+        self.invoke('run.sh')
+        self.assertIn(f'MODEL {self.new} scope=default', self.trace.read_text())
+        changed = self.new / "part-0.safetensors"
+        changed.write_bytes(changed.read_bytes()[:-1] + b"\2")
+        self.invoke('run.sh', ok=False)
+        self.assertIn('Approved model changed', self.invoke('deploy.sh', '--check', ok=False))
+        self.invoke('deploy.sh', ok=False)
+        self.invoke('model-release.sh', 'rollback')
+        self.assertEqual(self.launch.read_bytes(), self.saved)
+        self.invoke('run.sh')
+        self.assertIn(f'MODEL {self.model} scope=default', self.trace.read_text())
+        self.invoke('model-release.sh', 'rollback', ok=False)
+
+    def test_failed_checks_do_not_publish_or_run_candidate(self):
+        self.candidate()
+        self.invoke('model-release.sh', 'promote', self.run_dir, 'full-sha256-v1:' + 'a'*64, ok=False)
+        for path in [self.run_dir / 'complete.json', self.new / 'merge.json', self.run_dir / 'comparison.json',
+                     self.model / 'part-0.safetensors', self.new / 'part-0.safetensors']:
+            with self.subTest(path=path):
+                snapshot = path.read_bytes()
+                path.write_bytes(snapshot[:-1] + b"\3")
+                self.invoke('run.sh', '--candidate', self.run_dir, ok=False)
+                self.invoke('model-release.sh', 'promote', self.run_dir, self.version, ok=False)
+                self.assertEqual(self.launch.read_bytes(), self.saved)
+                path.write_bytes(snapshot)
+        self.assertNotIn('SERVE ', self.trace.read_text())
+
+    def test_rollback_rejects_changed_backup_or_old_weights(self):
+        self.candidate()
+        self.invoke('model-release.sh', 'promote', self.run_dir, self.version)
+        current = self.launch.read_bytes()
+        backup, = self.cache.glob('restore-*.env')
+        for path in [backup, self.model / "part-0.safetensors"]:
+            saved = path.read_bytes()
+            path.write_bytes(saved[:-1] + b"\4")
+            self.invoke('model-release.sh', 'rollback', ok=False)
+            self.assertEqual(self.launch.read_bytes(), current)
+            path.write_bytes(saved)
 
     def test_separate_deploy_repeat_run_and_repair(self):
         self.deploy()
@@ -204,6 +290,7 @@ cp "$STUB/py" "$3/bin/python"''')
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         for script in ['deploy.sh', 'run.sh']:
             self.assertIn('active', self.invoke(script, ok=False))
+        self.assertIn('active', self.invoke('model-release.sh', 'rollback', ok=False))
         self.assertFalse(self.cache.exists())
 
     def setup_console(self):

@@ -53,6 +53,23 @@ def _check_space(base, output):
         raise ValueError(f"输出盘无法再容纳一份完整模型，至少另需 {required/(1<<30):.2f} GiB 可用空间")
 
 
+def _with_context(rows, steps):
+    """Use only earlier, consecutive accepted windows within this split and clip."""
+    if not steps:
+        return rows
+    index = {(r["clip_id"], r["tick"]): r for r in rows}
+    enriched = []
+    for row in rows:
+        history = []
+        for delta in range(1, steps + 1):
+            previous = index.get((row["clip_id"], row["tick"] - delta))
+            if previous is None or any(row[k] != previous[k] for k in ("prompt", "task")):
+                break
+            history.append({k: previous[k] for k in ("image", "sha", "action")})
+        enriched.append(dict(row, history=list(reversed(history))))
+    return enriched
+
+
 def _evaluate(model, processor, rows, opts, label):
     from tools import action_lora
     model.eval()
@@ -85,6 +102,8 @@ def _train(model, processor, rows, opts, plan):
 
 
 def run(opts):
+    if not 0 <= opts.context_steps <= 4:
+        raise ValueError("context-steps 须在 0 至 4 之间")
     for key in ("epochs", "rank", "alpha", "accumulate", "max_length", "max_new_tokens"):
         if getattr(opts, key) < 1:
             raise ValueError(f"{key} 必须为正整数")
@@ -107,6 +126,11 @@ def run(opts):
                 (ROOT, opts.base, opts.dataset, opts.compare_only) if x is not None):
             raise ValueError("请使用仓库、输入数据和模型以外的全新输出目录")
     rows, dataset = tuning_data.read_inputs(opts.dataset)
+    if opts.context_steps:
+        rows = {split: _with_context(items, opts.context_steps) for split, items in rows.items()}
+        dataset["with_context"] = {split: sum(bool(r["history"]) for r in items)
+                                   for split, items in rows.items()}
+        print("包含连续前序画面的窗口", dataset["with_context"])
     if not rows["validation"] and not (opts.check or opts.adapter_only):
         raise ValueError("验证集为空。请补独立会话重新筛选，或用 --adapter-only 仅训练适配器。")
     print("校验输入和完整基础权重，请保持文件只读。", flush=True)
@@ -179,6 +203,9 @@ def run(opts):
         report = action_metrics.paired(rows["validation"], old, new)
         report.update(schema="lumine2.offline_comparison.v1", base_version=old_version,
                       model_version=new_version, dataset_id=dataset["dataset_id"])
+        if opts.context_steps:
+            report["context_steps"] = opts.context_steps
+            report["with_context"] = dataset["with_context"]["validation"]
         _write(out / "comparison.json", report)
         (out / "离线对比.md").write_text(action_metrics.markdown(report), encoding="utf-8")
     result = dict(schema="lumine2.training_result.v1", base_version=old_version,
@@ -210,6 +237,8 @@ def parse_args(argv=None):
     p.add_argument("--accumulate", type=int, default=4, help="每次更新累积的窗口数")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-length", type=int, default=4096)
+    p.add_argument("--context-steps", type=int, default=0,
+                   help="使用同一真人片段的前序连续画面和动作数，0 至 4，默认 0 保持单帧训练")
     p.add_argument("--max-new-tokens", type=int, default=128)
     return p.parse_args(argv)
 

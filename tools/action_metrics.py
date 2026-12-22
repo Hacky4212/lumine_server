@@ -77,7 +77,10 @@ def markdown(report):
              "", f"候选模型 \u0060{report['model_version']}\u0060", "",
              "对两份完整权重使用同一批保留样本和相同提示词。自由生成采用无约束贪心解码。"
              "有效思考块后的动作也参与评分。无效输出按动作错误计，位移和滚轮均值仅统计有效输出。", "",
-             "这些结果只衡量单帧动作模仿。游戏通关、风险与延迟需要在实际推理服务中另行复测。"]
+             "这些结果只衡量动作模仿。游戏通关、风险与延迟需要在实际推理服务中另行复测。"]
+    if report.get("context_steps"):
+        lines += ["", f"每个窗口最多使用前 {report['context_steps']} 步的真实画面和示范动作。"
+                  f"验证集中有 {report['with_context']} 个窗口具备连续历史。测试未使用模型自身生成的历史。"]
     for name, group in [("全部", report["overall"]), *report["by_task"].items()]:
         old, new = group["baseline"], group["candidate"]
         lines += ["", f"## {name} · {old['samples']} 个窗口", "",

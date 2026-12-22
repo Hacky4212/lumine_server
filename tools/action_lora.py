@@ -1,4 +1,4 @@
-"""Single-frame action supervision. Inference service code never imports this module."""
+"""Action supervision with optional short history, independent of the live service."""
 import io
 import math
 from pathlib import Path
@@ -74,21 +74,28 @@ def load(base, device):
 
 def encode(processor, row, device, max_length):
     """Mirror sash.server._tokenise; never append the generic <think> prefix."""
-    messages = [{"role": "system", "content": row["prompt"]},
-                {"role": "user", "content": [{"type": "image"}]}]
+    history = row.get("history", ())
+    messages = [{"role": "system", "content": row["prompt"]}]
+    for step in history:
+        messages.append({"role": "user", "content": [{"type": "image"}]})
+        messages.append({"role": "assistant", "content": step["action"]})
+    messages.append({"role": "user", "content": [{"type": "image"}]})
     text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
     text += "<|im_start|>assistant\n"
-    if text.count(tokens.IMAGE_PAD) != 1:
-        raise ValueError("提示词必须包含一张当前观测图")
-    with Image.open(io.BytesIO(image_bytes(row))) as source:
-        image = source.convert("RGB")
-    batch = processor(text=[text], images=[image], return_tensors="pt", add_special_tokens=False)
+    if text.count(tokens.IMAGE_PAD) != 1 + len(history):
+        raise ValueError("历史与当前观测图数量不匹配")
+    images = []
+    for step in (*history, row):
+        with Image.open(io.BytesIO(image_bytes(step))) as source:
+            images.append(source.convert("RGB"))
+    batch = processor(text=[text], images=images, return_tensors="pt", add_special_tokens=False)
     encoded = {k: v.to(device) for k, v in batch.items() if k in
                {"input_ids", "attention_mask", "mm_token_type_ids", "pixel_values", "image_grid_thw"}}
     if "pixel_values" not in encoded or "image_grid_thw" not in encoded:
         raise ValueError("图像预处理没有生成视觉输入")
     ids = encoded["input_ids"]
-    if ids.shape[0] != 1 or not (ids == tokens.IMAGE_PAD_ID).any():
+    if (ids.shape[0] != 1 or not (ids == tokens.IMAGE_PAD_ID).any()
+            or encoded["image_grid_thw"].shape[0] != len(images)):
         raise ValueError("图像占位符缺失")
     target_ids = processor.tokenizer.encode(row["action"], add_special_tokens=False)
     if (not target_ids or target_ids[0] != tokens.ACTION_START_ID or target_ids[-1] != tokens.ACTION_END_ID

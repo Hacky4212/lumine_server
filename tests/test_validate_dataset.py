@@ -104,6 +104,37 @@ class DatasetTests(unittest.TestCase):
         self.write([idle])
         self.reject("禁止空操作")
 
+    def test_u_and_wait_require_declared_capture_and_human_evidence(self):
+        controls = list(validator.BUTTONS + validator.GAME_KEYS)
+        self.train.update(game="mirm_cn", controls=controls,
+                          action=self.train["action"].replace(">G<", ">U<"))
+        self.train["key_slices"][-1] = ["u"]
+        wait = dict(self.train, tick=2, start_ms=400, end_ms=600,
+                    action="<|action_start|>0 0 0" + "<|action_sep|>"*6 + "<|action_end|>",
+                    key_slices=[[]]*6, raw_delta=[0, 0, 0], wait_reason="combat",
+                    held_before=[], held_after=[])
+        wait["image"], wait["image_sha256"] = self.image(7)
+        self.write([self.train, wait])
+        self.assertEqual(validator.validate_dataset(self.root)["counts"]["train"], 2)
+        self.write([dict(self.train, controls=controls[:-1])])
+        self.reject("采集范围")
+        self.write([wait])
+        self.reject("同一片段")
+        for invalid in (dict(decision="visual"), dict(end_ms=700), dict(held_before=["g"]),
+                        dict(wait_reason="unknown"), dict(controls=controls[:-1]),
+                        dict(result_sha256=wait["image_sha256"]), dict(action=self.train["action"],
+                            key_slices=self.train["key_slices"], raw_delta=self.train["raw_delta"])):
+            with self.subTest(invalid=invalid):
+                self.write([self.train, dict(wait, **invalid)])
+                self.reject("等待")
+        windows = []
+        for n in range(2,6):
+            name, sha = self.image(5+n)
+            windows.append(dict(wait, tick=n, image=name, image_sha256=sha,
+                                start_ms=n*200, end_ms=n*200+200))
+        self.write([self.train, *windows])
+        self.reject("数量上限")
+
     def test_manifest_counts_hashes_and_types(self):
         for field, key, value, error in (
             ("counts", "train", True, "非负整数"), ("counts", "validation", 1, "行数"),

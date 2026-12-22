@@ -28,7 +28,8 @@ bash finetune.sh --dataset "$data" --output "$out"
 ~~~
 
 - 固定视觉编码器与原始模型参数。仅训练语言模型自注意力的 `q_proj`、`v_proj` 两组 LoRA 增量。默认秩 8、alpha 16、学习率 0.0001、1 轮，按单窗口前向，每 4 个窗口累积更新一次，轮末不足 4 个也会更新。可用 `--max-steps 1` 在另一个新目录先验证一次更新。
-- 以当前观测图和匹配的系统提示词为输入，损失只计算真人动作词元，包含动作起止标记。后续结果图、判定及备注不作模型输入。即使选择推理提示词，当前训练仍只监督单帧动作，不补写思考内容或多轮历史。
+- 默认输入当前观测图和对应的系统提示词，损失只计算当前真人动作词元，包含动作起止标记。后续结果图、判定及备注不作模型输入。
+- 如需区分刚刚点过按钮和仍需点击等状态，检查、训练和单独对比时可加 `--context-steps 1`。允许 0 至 4，默认 0。每步代表一个 200 毫秒的示范窗口。工具只从同一集合、片段、任务和提示词下挑选连续的前序画面和真人动作，遇到缺号立即停止向前查找。看 `plan.json` 中 `dataset.with_context` 了解实际有多少样本带历史。增加画面会提高显存需求，过长会中止。验证时使用真人历史，不模拟模型自身出错后的反馈，也不生成思考标注。
 - 默认训练序列上限 4096 个词元。超长样本会中止，核查模板、分辨率与显存后可用 `--max-length` 调整。自由生成默认最多 128 个新词元，截断而无法解析的动作计错。用 `bash finetune.sh --help` 查看参数。
 - 缺少独立验证会话时，常规训练和对比会拒绝运行。可先补采并重新筛选。明确只需要适配器时加 `--adapter-only`，这次不生成完整模型或对比结论。后续使用[单独合并工具](MERGE_LORA.zh-CN.md)时，确保验证会话从未用于该模型的训练。
 
@@ -58,23 +59,31 @@ read -r -p "新的对比输出目录 " compare
 bash finetune.sh --base "$old" --dataset "$data" --compare-only "$new" --output "$compare"
 ~~~
 
-## 手动复测和回退
+## 临时复测和手动回退
 
-保留 `plan.json` 中 `settings.base` 指向的原目录。检查完成记录与报告后，如决定复测候选，执行已有的本地模型部署命令。启动后在 Windows 运行 `python run.py --check-server`，核对完整指纹与 `complete.json` 中的 `model_version` 相同。
+保留正式模型与候选模型的原目录。完成离线对比后，先停客户端和原服务。把含 `complete.json` 的**训练输出目录**传给下面的命令。若单独合并了适配器，先用上面的 `--compare-only` 对比，再将 `$out` 换为对比输出目录 `$compare`。候选必须保留 `merge.json`，当前正式模型必须与训练基座完整指纹相同。
 
 ~~~bash
-bash deploy.sh --source local --model-dir "$out/candidate" && MODEL_VERSION_MODE=full bash run.sh quest
+bash run.sh --candidate "$out" quest
 ~~~
 
-客户端菜单 15 分开记录旧、新两批同编号试验并复核，再用菜单 14 比较。若使用 `balanced`，前后都换成 `balanced`。现有 MIR M 编号复测对应这两个推理档位。原始任务、起点和证据可复现性需要人工核对。
+此命令在前台运行，可放在单独的 tmux 窗口里。它会核对完整指纹、合并记录、验证样本数和对比记录，并强制报告完整指纹。它与日常服务使用同一端口、同一把锁，不写入默认启动配置。启动后在 Windows 运行 `python run.py --check-server`，确认 `model_version` 与 `complete.json` 一致。客户端菜单 15 分开记录旧、新两批同编号试验并复核，再用菜单 14 比较。若使用 `balanced`，前后都换成 `balanced`。任务起点和完成证据需人工核对。
 
-切回旧模型时，先停客户端和候选服务，指定保存的旧目录重新部署。裸跑 `bash run.sh` 使用最近一次成功部署的目录。回退后核对服务指纹应与 `base_version` 一致。
+试跑完停客户端，在候选服务前台按 Ctrl+C。即使试跑中断，下一次 `bash run.sh` 仍使用原正式模型。普通 `deploy.sh` 会拒绝直接切换到新合并的候选目录。旧脚本已写入的默认路径保持原样，升级前若曾用旧方法试跑，请先核对当前默认模型。
+
+只有经过人工确认需要设为日常版本时，才执行以下操作。服务停止后，输入已通过实机复核的候选完整指纹。发布会保留前一份完整启动配置，再原子更新默认模型。脚本只改配置，不会修改模型文件或自动重启服务。
 
 ~~~bash
-read -r -p "旧模型目录 " old
-bash deploy.sh --source local --model-dir "$old" && MODEL_VERSION_MODE=full bash run.sh quest
+read -r -p "已核准的 full-sha256-v1 完整指纹 " approved
+bash model-release.sh promote "$out" "$approved" && MODEL_VERSION_MODE=full bash run.sh quest
+~~~
+
+发布后如需撤销，先停止服务，再执行下列命令。恢复前会核对备份、旧权重完整指纹和 CUDA 路径。校验未通过时不会切换。启动后核对指纹应与原 `base_version` 一致。请保留原权重目录和 `.install-cache` 下的恢复文件。回退恢复启动配置，不回退本机已安装的软件或 CUDA。
+
+~~~bash
+bash model-release.sh rollback && MODEL_VERSION_MODE=full bash run.sh quest
 ~~~
 
 ## 本地测试
 
-在服务端已安装依赖的环境中执行 `python -B -m unittest tests.test_finetune tests.test_merge_lora tests.test_finetune_launch`。集成测试在临时目录生成随机小型 Qwen3.5 多模态模型和合成样本，检查真实反向传播、合并、重载、重复比较与失败保护。缺少训练依赖时该项跳过。启动脚本测试需要 Linux 和 flock。这些测试不下载正式权重，不访问游戏。
+在服务端已安装依赖的环境中执行 `python -B -m unittest tests.test_finetune tests.test_merge_lora tests.test_finetune_launch tests.test_deploy`。集成测试在临时目录生成随机小型 Qwen3.5 多模态模型和合成样本，检查单帧和短历史训练、合并、重载、重复比较与失败保护。缺少训练依赖时该项跳过。启动脚本测试需要 Linux 和 flock。这些测试不下载正式权重，不访问游戏。

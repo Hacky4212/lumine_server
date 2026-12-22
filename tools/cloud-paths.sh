@@ -25,3 +25,24 @@ export TORCH_HOME="$XDG_CACHE_HOME/torch" TORCHINDUCTOR_CACHE_DIR="$XDG_CACHE_HO
 export TMP="$TMPDIR" TEMP="$TMPDIR"
 export TORCH_EXTENSIONS_DIR="$cache/torch-extensions" TRITON_CACHE_DIR="$cache/triton" CUDA_CACHE_PATH="$cache/cuda"
 export UV_CACHE_DIR="$cache/uv-cache" UV_PYTHON_INSTALL_DIR="$cache/python"
+
+# Never inherit a release decision from the shell or a long-lived tmux daemon.
+unset LUMINE_APPROVED_VERSION LUMINE_RESTORE_VERSION LUMINE_RESTORE_SHA LUMINE_TRIAL
+check_release() {
+    "$LUMINE_DATA_DIR/.venv/bin/python" -B "$LUMINE_APP_DIR/tools/model_release.py" "$@"
+}
+candidate_settings() {
+    local result
+    local -a opts=(--run "$1" --base "$LUMINE_MODEL_PATH")
+    if [[ -n "${LUMINE_APPROVED_VERSION:-}" ]]; then opts+=(--approved "$LUMINE_APPROVED_VERSION"); fi
+    if [[ -n "${2:-}" ]]; then opts+=(--expected "$2"); fi
+    result=$(check_release "${opts[@]}") || exit 1
+    previous_version=${result%%$'\n'*}
+    candidate_path=${result#*$'\n'}
+    [[ "$previous_version" =~ ^full-sha256-v1:[a-f0-9]{64}$ && "$candidate_path" == /* ]] || exit 1
+    require_external "$candidate_path"
+}
+write_release_fields() {
+    printf 'LUMINE_APPROVED_VERSION=%q\nLUMINE_RESTORE_VERSION=%q\nLUMINE_RESTORE_SHA=%q\n' \
+        "$LUMINE_APPROVED_VERSION" "$LUMINE_RESTORE_VERSION" "$LUMINE_RESTORE_SHA"
+}

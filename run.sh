@@ -5,11 +5,20 @@ umask 077
 . "$(dirname -- "${BASH_SOURCE[0]}")/tools/cloud-paths.sh"
 usage() {
     echo 'Usage: bash run.sh [--foreground] [quest|balanced|instant|compact]'
+    echo 'Trial only: bash run.sh --candidate TRAINING_OUTPUT [preset] (foreground, no saved changes)'
     echo 'SSH terminal: join or start lumine-server. Ctrl+B then d detaches.'
     echo 'Use --foreground to bypass tmux (automatic without a terminal).'
 }
 foreground=0
+trial=
 if [[ "${1:-}" == --foreground ]]; then foreground=1; shift; fi
+if [[ "${1:-}" == --candidate ]]; then
+    [[ -n "${2:-}" ]] || { usage; exit 2; }
+    trial=$(realpath -e -- "$2")
+    require_external "$trial"
+    foreground=1
+    shift 2
+fi
 if (( $# > 1 )); then usage; exit 2; fi
 case "${1:-quest}" in
     -h|--help) usage; exit 0 ;;
@@ -34,6 +43,9 @@ open_console() {
     for proc in /proc/[0-9]*; do
         [[ "$proc/fd/9" -ef "$LUMINE_APP_DIR" ]] || continue
         grep -Fzxq 'sash.server' "$proc/cmdline" 2>/dev/null || continue
+        if grep -Fzxq 'LUMINE_TRIAL=1' "$proc/environ" 2>/dev/null; then
+            fail 'A candidate trial is active. Stop it before starting the normal server.'
+        fi
         # Keep stdin on the terminal for attach-session.
         while read -r tty pane <&8; do
             if [[ "$proc/fd/0" -ef "$tty" ]]; then join_console "$pane"; fi
@@ -83,6 +95,15 @@ unset PYTHONPATH PYTHONHOME VIRTUAL_ENV MODEL_REPO MODEL_REVISION MODEL_CHECKPOI
 . .install-cache/launch.env
 require_external "${LUMINE_MODEL_PATH:-/}"
 [[ -d "${LUMINE_MODEL_PATH:-}" && -x "${LUMINE_CUDA_HOME:-}/bin/nvcc" ]] || fail 'Saved model or CUDA path missing. Run deployment again.'
+if [[ -n "$trial" ]]; then
+    candidate_settings "$trial"
+    export MODEL_VERSION_MODE=full LUMINE_TRIAL=1
+    LUMINE_MODEL_PATH=$candidate_path
+    printf '临时试跑 %s，未改动日常启动配置。停止后用 bash run.sh 启动正式模型。\n' "$candidate_path"
+elif [[ -n "${LUMINE_APPROVED_VERSION:-}" ]]; then
+    check_release --base "$LUMINE_MODEL_PATH" --approved "$LUMINE_APPROVED_VERSION" ||
+        fail 'Approved model changed. Check its directory or run bash model-release.sh rollback.'
+fi
 export APP_DIR="$LUMINE_APP_DIR" PYTHON_BIN="$PWD/.venv/bin/python" VENV_DIR="$PWD/.venv" PYTHONNOUSERSITE=1
 export CUDA_HOME="$LUMINE_CUDA_HOME" CUDA_PATH="$LUMINE_CUDA_HOME" MODEL_PATH="$LUMINE_MODEL_PATH"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 SERVER_HOST=127.0.0.1 PORT=8000

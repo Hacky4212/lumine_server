@@ -21,6 +21,13 @@ require_external "$model"
 require_external "$model/.lumine-download"
 [[ "$model" != "$PWD" ]] || die 'Choose a separate model directory.'
 model_tool="$LUMINE_APP_DIR/tools/prepare_model.py"
+keep_release=0
+if [[ "$model" == "${LUMINE_MODEL_PATH:-}" && -n "${LUMINE_APPROVED_VERSION:-}" ]]; then
+    keep_release=1
+elif [[ "$model" != "${LUMINE_MODEL_PATH:-}" && ( -e "$model/merge.json" ||
+        ( "${model##*/}" == candidate && -e "$model/../plan.json" ) ) ]]; then
+    die 'Candidate models need explicit approval. Use bash run.sh --candidate TRAINING_OUTPUT quest for a trial.'
+fi
 if [[ "$provider" == local ]]; then
     /usr/bin/python3 "$model_tool" --check --model-dir "$model" || die 'Local checkpoint is incomplete. Check --model-dir.'
 fi
@@ -99,6 +106,11 @@ else
 fi
 use_cuda
 printf '\n[4/4] Model and tokenizer: %s\n' "$model"
+# Check after repairing the Python environment. Never repair an approved
+# checkpoint with unrelated base weights, or discard its rollback point.
+if (( keep_release )); then
+    check_release --base "$model" --approved "$LUMINE_APPROVED_VERSION" || die 'Approved model changed.'
+fi
 if ! "$py" "$model_tool" --check --model-dir "$model" 2>/dev/null; then
     [[ "$provider" != local ]] || die 'Local model check failed.'
     mkdir -p -- "$model"
@@ -153,6 +165,7 @@ trap 'rm -f -- "$settings" "$report"' EXIT
     cat "$LUMINE_APP_DIR/docs/Server环境工具与安装命令.txt"
 } > "$report"
 printf 'LUMINE_MODEL_PATH=%q\nLUMINE_CUDA_HOME=%q\n' "$model" "$CUDA_HOME" > "$settings"
+if (( keep_release )); then write_release_fields >> "$settings"; fi
 mv -- "$report" "$cache/deployment.txt"
 mv -- "$settings" "$cache/launch.env"
 trap - EXIT
