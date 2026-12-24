@@ -17,10 +17,12 @@ Alternative download: MODEL_REPO=owner/repo [MODEL_REVISION=sha] [MODEL_CHECKPOI
 Install: pip install --no-build-isolation -e .  |  Verify: python -m sash.check_install --smoke
 Environment settings override the defaults in sash/config.py (docs/CONFIGURATION.md).
 Sampling flags override the corresponding environment settings:
-  --reasoning-temperature FLOAT  Thought temperature (default 1.0; >0).
-  --reasoning-top-p FLOAT        Thought top-p (default 0.95; 0<p<=1).
-  --action-temperature FLOAT     Action temperature (default 1.0; >0).
-  --action-top-p FLOAT           Action top-p (default 0.99; 0<p<=1).
+  --reasoning-temperature FLOAT  Thought temperature (default here 0.7; >0).
+  --reasoning-top-p FLOAT        Thought top-p (default here 0.9; 0<p<=1).
+  --action-temperature FLOAT     Action temperature (default here 0.6; >0).
+  --action-top-p FLOAT           Action top-p (default here 0.9; 0<p<=1).
+  This launcher defaults to steadier sampling than sash/config.py (fewer stray
+  clicks). Set ACTION_TEMPERATURE=1.0 ACTION_TOP_P=0.99 etc. to restore.
 Modes:
   --reasoning     (default) keep up to --reasoning-history-rounds thought rounds
                   (default 15) as a protected prefix with a clean GDN checkpoint;
@@ -82,6 +84,13 @@ if [[ -f "$DATA_DIR/.install-cache/launch.env" ]]; then
         export CC="${CC:-$LUMINE_CC}"
     fi
 fi
+# Steadier sampling for live game control: low-probability stray clicks and
+# cursor jitter are cut. Environment (incl. launch.env) and --*-temperature /
+# --*-top-p flags still override these.
+export ACTION_TEMPERATURE="${ACTION_TEMPERATURE:-0.6}"
+export ACTION_TOP_P="${ACTION_TOP_P:-0.9}"
+export REASONING_TEMPERATURE="${REASONING_TEMPERATURE:-0.7}"
+export REASONING_TOP_P="${REASONING_TOP_P:-0.9}"
 if [[ -z "${PYTHON_BIN:-}" ]]; then
     if [[ -x "${VENV_DIR:-$DATA_DIR/.venv}/bin/python" ]]; then
         PYTHON_BIN="${VENV_DIR:-$DATA_DIR/.venv}/bin/python"
