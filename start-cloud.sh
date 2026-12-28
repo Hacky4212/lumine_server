@@ -10,8 +10,9 @@ esac
 
 usage() {
     cat <<EOF
-Usage: bash start-$target.sh [quest|balanced|instant|compact] [--dry-run|--smoke|--bench]
+Usage: bash start-$target.sh [quest|analysis|balanced|instant|compact] [--dry-run|--smoke|--bench]
   quest     128K, reasoning after at most 25 turns without a thought (default)
+  analysis  128K, request a thought on every turn for detailed evaluation
   balanced  128K, original 120-turn reasoning schedule
   instant   128K, action-only with 64 recent frames
   compact    64K, shorter context for memory pressure
@@ -32,7 +33,7 @@ for arg in "$@"; do
         --dry-run|--smoke|--bench)
             if [[ "$mode" != serve ]]; then usage >&2; exit 2; fi
             mode=$arg ;;
-        quest|balanced|instant|compact)
+        quest|analysis|balanced|instant|compact)
             if [[ -n "$preset" ]]; then usage >&2; exit 2; fi
             preset=$arg ;;
         *) usage >&2; exit 2 ;;
@@ -83,6 +84,7 @@ frames=120
 history=15
 interval=25
 case "$preset" in
+    analysis) interval=1 ;;
     balanced) interval=120 ;;
     instant) frames=64 ;;
     compact) if (( MAX_LEN > 65536 )); then MAX_LEN=65536; fi ;;

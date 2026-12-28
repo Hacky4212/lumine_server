@@ -311,6 +311,8 @@ cuda = SimpleNamespace(
         self.mock_cuda()
         for arch, free, preset, length, frames, history, interval in (
                 ('89', '20000', 'quest', 131072, 120, 15, 25),
+                ('120', '20000', 'analysis', 131072, 120, 15, 1),
+                ('89', '17400', 'analysis', 65536, 48, 8, 1),
                 ('90', '17400', 'balanced', 65536, 48, 8, 120),
                 ('120', '14500', 'compact', 32768, 22, 6, 25),
                 ('89', '19999', 'compact', 65536, 48, 8, 25),

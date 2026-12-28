@@ -7,7 +7,7 @@ export APP_DIR="$(cd -- "$APP_DIR" && pwd)"
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
     cat <<'EOF'
 Usage: MODEL_PATH=/path/to/checkpoint bash start.sh [server arguments]
-       bash start-auto.sh [quest|balanced|instant|compact] [--dry-run|--smoke|--bench]
+       bash start-auto.sh [quest|analysis|balanced|instant|compact] [--dry-run|--smoke|--bench]
        bash start.sh --smoke    # GPU checks only
        bash start.sh --bench    # action-only context benchmark, no HTTP server
 After install.sh (or install_rocm.sh), the saved model path and GPU toolkit settings are loaded automatically.

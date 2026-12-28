@@ -89,7 +89,7 @@ bash run.sh
 
 在 SSH 终端中，首次运行会自动创建 `lumine-server` 会话并启动服务。等待出现 `Uvicorn running`，按 **Ctrl+B**，松开后按 **d** 即可离开，服务继续运行。再次执行 `bash run.sh` 会回到原会话。云机重启后重新执行同一命令。
 
-默认使用 `quest` 模式。切换模式前先停止游戏客户端，再在服务窗口按 **Ctrl+C** 停服，随后执行 `bash run.sh balanced`、`bash run.sh instant` 或 `bash run.sh compact`。已有服务不会因重连更换模式。需要前台运行时用 `bash run.sh --foreground`。详见[云端启动与检查](docs/CLOUD_AUTO.zh-CN.md#日常启动与检查)。
+默认使用 `quest` 模式。复盘疑难用例可用 `bash run.sh analysis`，每次请求都让模型尝试输出分析，响应可能变慢。切换模式前先停止游戏客户端，再在服务窗口按 **Ctrl+C** 停服。已有服务不会因重连更换模式。需要前台运行时用 `bash run.sh --foreground`。其他模式和生效检查见[选择启动模式](docs/CLOUD_AUTO.zh-CN.md#选择启动模式)。
 
 <details>
 <summary>手动安装参考 · start.sh 采样与模式参数</summary>

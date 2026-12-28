@@ -70,6 +70,7 @@ class SamplingCliTests(unittest.TestCase):
 
             for preset, capacity, reasoning, frames, interval, history in (
                 ('quest', 131072, True, 120, 25, 15),
+                ('analysis', 131072, True, 120, 1, 15),
                 ('balanced', 131072, True, 120, 120, 15),
                 ('instant', 131072, False, 64, -1, None),
                 ('compact', 65536, True, 48, 25, 8),
@@ -82,7 +83,7 @@ class SamplingCliTests(unittest.TestCase):
                     args = [s[4:] for s in result.stdout.splitlines() if s.startswith('ARG ')]
                     self.assertIn('cloud-4090-' + preset, args)
                     with self.assertRaises(EngineReady):
-                        self.run_startup(args, {'MAX_LEN': str(capacity)})
+                        self.run_startup(args, {'MAX_LEN': str(capacity), 'FORCE_THINKING_STEPS': '77'})
                     self.assertEqual(self.startup['_reasoning'], reasoning)
                     self.assertEqual(self.startup['_action_window_frames'], frames)
                     self.assertEqual(self.startup['_force_thinking_steps'], interval)

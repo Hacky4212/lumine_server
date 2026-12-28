@@ -4,7 +4,8 @@ set -euo pipefail
 umask 077
 . "$(dirname -- "${BASH_SOURCE[0]}")/tools/cloud-paths.sh"
 usage() {
-    echo 'Usage: bash run.sh [--foreground] [quest|balanced|instant|compact]'
+    echo 'Usage: bash run.sh [--foreground] [quest|analysis|balanced|instant|compact]'
+    echo 'analysis requests a thought on every turn. Stop the current server before switching.'
     echo 'Trial only: bash run.sh --candidate TRAINING_OUTPUT [preset] (foreground, no saved changes)'
     echo 'SSH terminal: join or start lumine-server. Ctrl+B then d detaches.'
     echo 'Use --foreground to bypass tmux (automatic without a terminal).'
@@ -22,7 +23,7 @@ fi
 if (( $# > 1 )); then usage; exit 2; fi
 case "${1:-quest}" in
     -h|--help) usage; exit 0 ;;
-    quest|balanced|instant|compact) ;;
+    quest|analysis|balanced|instant|compact) ;;
     *) usage; exit 2 ;;
 esac
 fail() { printf 'Cannot start: %s\n' "$*" >&2; exit 1; }
@@ -46,6 +47,9 @@ open_console() {
         if grep -Fzxq 'LUMINE_TRIAL=1' "$proc/environ" 2>/dev/null; then
             fail 'A candidate trial is active. Stop it before starting the normal server.'
         fi
+        if [[ "$1" == analysis ]] && ! grep -Fzxq 'cloud-auto-analysis' "$proc/cmdline" 2>/dev/null; then
+            fail '已有服务在运行，未切换到 analysis。用 bash run.sh 重连，停服后再执行 bash run.sh analysis。'
+        fi
         # Keep stdin on the terminal for attach-session.
         while read -r tty pane <&8; do
             if [[ "$proc/fd/0" -ef "$tty" ]]; then join_console "$pane"; fi
@@ -57,6 +61,9 @@ open_console() {
         # A user may have created the session manually and run this in its shell.
         if [[ -n "${TMUX:-}" && $(tmux display-message -p '#S') == "$session" ]]; then
             return
+        fi
+        if [[ "$1" == analysis ]]; then
+            fail '已有 tmux 会话，未启动 analysis。请用 bash run.sh 重连并检查当前服务。'
         fi
         join_console "=$session"
     fi
@@ -78,6 +85,9 @@ open_console() {
         }
     ' bash "$1" 2>&1); then
         tmux has-session -t "=$session" 2>/dev/null || fail "$error"
+        if [[ "$1" == analysis ]]; then
+            fail '另一个终端已创建会话，未启动 analysis。请用 bash run.sh 重连并检查当前服务。'
+        fi
     fi
     join_console "=$session"
 }

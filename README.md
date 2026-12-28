@@ -83,7 +83,9 @@ bash run.sh
 
 In an interactive SSH terminal, the first run creates a `lumine-server` tmux session and starts inference. Wait for `Uvicorn running`. Press **Ctrl+B**, release, then **d** to detach and leave the server running. Run `bash run.sh` again to reconnect or start after a reboot.
 
-The default mode is `quest`. To change modes, stop Client, press **Ctrl+C** in the server pane, then use `bash run.sh balanced`, `bash run.sh instant` or `bash run.sh compact`. Reconnecting preserves the active mode. Use `bash run.sh --foreground` to bypass tmux.
+The default mode is `quest`. To change modes, stop Client, press **Ctrl+C** in the server pane, then use `bash run.sh analysis`, `bash run.sh balanced`, `bash run.sh instant` or `bash run.sh compact`. Reconnecting preserves the active mode. Use `bash run.sh --foreground` to bypass tmux.
+
+For detailed evaluation, `analysis` requests analysis on every inference turn. Text may still be empty and responses can take longer. Verify that `/health` reports `reasoning=true` and `force_thinking_steps=1`. Stop both processes before returning to the default `bash run.sh`.
 
 <details>
 <summary>Manual installation reference · start.sh sampling and modes</summary>

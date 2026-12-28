@@ -303,7 +303,7 @@ cp "$STUB/py" "$3/bin/python"''')
         serve = 'echo "SERVE $SERVER_HOST:$PORT" >> "$TRACE"'
         stub.write_text(stub.read_text().replace(serve, serve + '''
         echo "GPU=$CUDA_VISIBLE_DEVICES PID=$$" >> "$TRACE"
-        exec "$REAL_PYTHON" -c 'import time; time.sleep(60)' sash.server'''))
+        exec "$REAL_PYTHON" -c 'import time; time.sleep(60)' "$@"'''))
         self.env.update(CUDA_VISIBLE_DEVICES='0')
         self.deploy()
         self.trace.write_text('')
@@ -353,6 +353,40 @@ cp "$STUB/py" "$3/bin/python"''')
         self.wait_console(lambda: not self.tmux('ls'))
         client.communicate(timeout=5)
         self.assertFalse((self.repo / 'logs').exists())
+
+    def test_analysis_preset_is_explicit_and_preserves_saved_launch_settings(self):
+        self.deploy()
+        saved = (self.cache / 'launch.env').read_bytes()
+        self.env['FORCE_THINKING_STEPS'] = '90'
+        self.invoke('run.sh', 'analysis')
+        trace = self.trace.read_text()
+        self.assertIn('cloud-auto-analysis', trace)
+        self.assertIn('--force-thinking-steps 1\n', trace)
+        self.assertEqual((self.cache / 'launch.env').read_bytes(), saved)
+        self.trace.write_text('')
+        self.invoke('run.sh')
+        self.assertIn('--force-thinking-steps 25', self.trace.read_text())
+
+    def test_analysis_request_cannot_silently_attach_to_quest(self):
+        self.setup_console()
+        self.tmux('new-session', '-ds', 'lumine-server', 'bash', 'run.sh', '--foreground')
+        self.wait_console(lambda: 'PID=' in self.trace.read_text())
+        before = self.trace.read_text()
+        client = self.terminal('bash run.sh analysis')
+        output, _ = client.communicate(timeout=5)
+        self.assertNotEqual(client.returncode, 0)
+        self.assertIn('未切换到 analysis', output.decode())
+        self.assertEqual(self.trace.read_text(), before)
+
+    def test_analysis_reconnect_keeps_active_server(self):
+        self.setup_console()
+        self.tmux('new-session', '-ds', 'lumine-server', 'bash', 'run.sh', '--foreground', 'analysis')
+        self.wait_console(lambda: 'PID=' in self.trace.read_text())
+        before = self.trace.read_text()
+        self.assertIn('cloud-auto-analysis', before)
+        self.terminal('bash run.sh analysis')
+        self.wait_console(lambda: self.tmux('list-clients', '-F', '#S') == 'lumine-server')
+        self.assertEqual(self.trace.read_text(), before)
 
     def test_reconnect_to_legacy_server_instead_of_empty_session(self):
         self.setup_console()

@@ -61,7 +61,7 @@ bash run.sh
 |---|---|
 | 首次运行或云机重启 | 脚本创建 `lumine-server` 会话并启动推理，等待出现 `Uvicorn running`。云机重启会清空原会话。 |
 | 离开并保持推理 | 按 **Ctrl+B**，松开后按 **d**。SSH 断开后服务可继续运行。 |
-| 重新连接 | 用同一 Linux 用户在项目目录执行 `bash run.sh`。已有会话时只进入，已在其他 tmux 会话中时自动切换。即使传入其他模式，也不会重启正在运行的服务。 |
+| 重新连接 | 用同一 Linux 用户在项目目录执行 `bash run.sh`。已有会话时只进入，已在其他 tmux 会话中时自动切换。重连不会更换模式。若指定 `analysis` 时另一个模式正在运行，脚本会提示先停服。 |
 | 以前在 `lumine-deploy` 等会话中用旧版 `run.sh` 启动 | 脚本优先回到本项目的推理进程所在窗格。若服务运行在 tmux 外，请到原终端管理，脚本不会再启动一个实例。 |
 | 手动建过空的 `lumine-server` 会话 | 进入后若只有命令提示符，在该会话内回到项目目录再执行一次 `bash run.sh`。脚本不会向已有终端发送按键。 |
 | 正常停服 | 先停游戏客户端，再在推理窗口按 **Ctrl+C**。自动创建的服务窗口会随程序结束。 |
@@ -122,8 +122,13 @@ ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 -o ExitOnForwardFailure=yes -p 22 user@h
 | 需要 | 启动命令 |
 |---|---|
 | 主线任务，默认开启思考 | `bash run.sh quest` |
+| 复盘疑难用例，逐次请求分析 | `bash run.sh analysis` |
 | 降低强制思考频率 | `bash run.sh balanced` |
 | 仅生成动作 | `bash run.sh instant` |
 | 显存紧张时限制上下文 | `bash run.sh compact` |
+
+`analysis` 沿用 `quest` 的显存、历史和采样设置，仅把强制分析间隔改为 1。每次推理请求都从分析标记开始，一次请求可包含多帧键鼠动作。分析内容仍可能为空。频繁生成分析会改变动作上下文，可能降低响应速度。建议用它复查具体问题，日常跑测可继续使用 `quest`。
+
+启动后用 `curl -fsS http://127.0.0.1:8000/health` 核实 `reasoning` 为 `true`、`force_thinking_steps` 为 `1`。要恢复默认模式，先停客户端和服务端，再执行 `bash run.sh`。旧式 `start.sh` 入口可在原命令后追加 `--force-thinking-steps 1`，请保持推理模式开启。
 
 预热或长局显存不足时，先检查同卡上其他进程的占用，再尝试 `compact`。旧式手动安装和启动参数见[安装参考](INSTALL.zh-CN.md#step-1)。
