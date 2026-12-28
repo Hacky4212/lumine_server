@@ -129,6 +129,8 @@ ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 -o ExitOnForwardFailure=yes -p 22 user@h
 
 `analysis` 沿用 `quest` 的显存、历史和采样设置，仅把强制分析间隔改为 1。每次推理请求都从分析标记开始，一次请求可包含多帧键鼠动作。分析内容仍可能为空。频繁生成分析会改变动作上下文，可能降低响应速度。建议用它复查具体问题，日常跑测可继续使用 `quest`。
 
+排查主线中途反复重置时，可查看非流式推理响应的 `X-Evaluation-Timing`。`has_frame_text` 表示同一条消息包含画面和文字，`context_reset_sources` 记录重置上下文的原因，`cache_flush_sources` 记录保留历史的缓存刷新原因。这些字段不包含提示原文，无需更改启动命令或配置。
+
 启动后用 `curl -fsS http://127.0.0.1:8000/health` 核实 `reasoning` 为 `true`、`force_thinking_steps` 为 `1`。要恢复默认模式，先停客户端和服务端，再执行 `bash run.sh`。旧式 `start.sh` 入口可在原命令后追加 `--force-thinking-steps 1`，请保持推理模式开启。
 
 预热或长局显存不足时，先检查同卡上其他进程的占用，再尝试 `compact`。旧式手动安装和启动参数见[安装参考](INSTALL.zh-CN.md#step-1)。

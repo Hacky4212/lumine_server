@@ -520,6 +520,14 @@ def _check_idle_reset():
 
 
 def _do_reset(source: str = "api"):
+    # The evaluation client needs to distinguish history loss from a cache
+    # rebuild. Capture only resets inside its own locked inference call.
+    diagnostics = getattr(_predecoded_tls, "turn_diagnostics", None)
+    keep_history = source in ("stateless", "reasoning_refresh")
+    if diagnostics is not None:
+        key = "cache_flush_sources" if keep_history else "context_reset_sources"
+        if source not in diagnostics[key]:
+            diagnostics[key].append(source)
     _emit({
         "event":        "reset",
         "source":       source,
@@ -533,7 +541,7 @@ def _do_reset(source: str = "api"):
     _executor.reset()
     # Cache-only flush: preserve messages, reasoning history and episode
     # counters, but rebuild KV, MTP and GDN from the retained prompt next time.
-    if source in ("stateless", "reasoning_refresh"):
+    if keep_history:
         _state.req            = Req()
         _state.system_prefix  = 0
         _state.turn_kv_counts = []
@@ -580,6 +588,16 @@ def _measure_system_prefix(system_content: str) -> int:
         _processor.tokenizer(with_sys,    return_tensors="pt").input_ids.shape[1]
       - _processor.tokenizer(without_sys, return_tensors="pt").input_ids.shape[1]
     )
+
+
+def _turn_diagnostics(content) -> dict:
+    """Report receipt of frame guidance without echoing text or image data."""
+    parts = content if isinstance(content, list) else ()
+    has_text = any(isinstance(p, dict) and p.get("type") == "text"
+                   and isinstance(p.get("text"), str) and p["text"].strip() for p in parts)
+    has_image = any(isinstance(p, dict) and p.get("type") == "image_url" and p.get("image_url")
+                    for p in parts)
+    return dict(has_frame_text=has_text and has_image, context_reset_sources=[], cache_flush_sources=[])
 
 
 def _parse_user_content(content) -> tuple[str, tuple[bytes, bool] | None]:
@@ -2133,7 +2151,9 @@ async def chat_completions(request: Request):
                 messages  = sys_msgs + list(_state.history) + [cur_user]
                 n_history = max(0, sum(1 for m in messages if m["role"] == "user") - 1)
                 try:
+                    diagnostics = _turn_diagnostics(cur_user.get("content"))
                     _predecoded_tls.entry = predecoded
+                    _predecoded_tls.turn_diagnostics = diagnostics
                     _state._include_reasoning_context = include_ctx
                     _state._include_reasoning_context_images = allow_ctx_images
                     try:
@@ -2142,9 +2162,11 @@ async def chat_completions(request: Request):
                         )
                     finally:
                         _predecoded_tls.entry = None
+                        _predecoded_tls.turn_diagnostics = None
                         _state._include_reasoning_context = False
                         _state._include_reasoning_context_images = False
                         _executor.set_action_only(False)
+                    transport_timing.update(diagnostics, cold_start=extras_local["cold_start"])
                     _record_history(cur_user, reply_local)
                     turn_idx = _state.episode_turns
                     # Compaction and MTP trimming run after the response is sent.
@@ -2173,6 +2195,7 @@ async def chat_completions(request: Request):
                         "event":          "request",
                         "request_id":     request_id,
                         **case_fields,
+                        **diagnostics,
                         "generated_token_ids": extras_local.get("generated_token_ids"),
                         "mtp_phase_metrics": extras_local.get("mtp_phase_metrics"),
                         "phase_decode_timing": extras_local.get("phase_decode_timing"),
