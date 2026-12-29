@@ -9,6 +9,8 @@
 
 **训练样本验收**　使用 [离线数据包校验工具](docs/VALIDATE_DATASET.zh-CN.md) 检查第二阶段客户端产生的训练集和验证集。无需启动推理服务或加载权重。
 
+**可选换路经验**　客户端有 `换路反馈.jsonl` 时，可按[离线经验指南](docs/LEARN_FEEDBACK.zh-CN.md)合并多次实测，生成能影响同一目标下备选入口排序的 `experience.json`。无须停服或使用 GPU，正常启动命令不变。
+
 **可选微调与对比**　按[第三阶段操作指南](docs/FINETUNE.zh-CN.md)使用客户端菜单 13 导出的数据，在停服期间执行 `bash finetune.sh` 训练动作 LoRA。用 `bash run.sh --candidate "$out" quest` 临时试跑，停止后 `bash run.sh` 仍会加载原模型。人工确认发布与回退使用 `bash model-release.sh`，日常部署和启动不变。
 
 **云端单卡部署**　手动拉好 Server 后，在 Linux 云机进入项目目录。以下假定代码位于 `/workspace/lumine_server`。游戏和 [Client](https://github.com/Hacky4212/lumine_client/blob/main/README.zh-CN.md) 在本地 Windows 运行。

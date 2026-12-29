@@ -10,8 +10,6 @@ import stat
 import sys
 import warnings
 
-from PIL import Image
-
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -122,6 +120,9 @@ def check_action(row):
 
 
 def check_image(path, digest):
+    # The feedback-only verifier shares the JSON/file checks, but has no images.
+    from PIL import Image
+
     data = checked(path).read_bytes()
     require(hashlib.sha256(data).hexdigest() == digest, "图片 SHA-256 不匹配")
     require(data.endswith(b"\xff\xd9"), "JPEG 不完整")

@@ -2,6 +2,8 @@
 
 沿用已部署的单卡 Linux 云机。正常运行仍用 `bash deploy.sh` 准备环境、`bash run.sh` 启动服务。Windows 端仍保留 SSH 隧道和客户端两个窗口。**只有主动执行 `bash finetune.sh` 才会进入离线流程。** 工具不自动切换部署，不上传数据，不修改基础模型。
 
+如果手头是客户端自动产出的 `换路反馈.jsonl`，请走[离线经验学习](LEARN_FEEDBACK.zh-CN.md)。这些记录可以帮助调整入口排序。失败操作和模型自动尝试都不具备人工示范标签，不能直接用于下述微调。
+
 ## 训练前
 
 1. 确保两端代码均已更新。在服务端项目目录正常执行一次 `bash deploy.sh`。如设置了 `LUMINE_DATA_DIR`，所有命令使用同一个值。脚本复用部署环境中的 PyTorch、Transformers 和 safetensors，不安装其他依赖。
