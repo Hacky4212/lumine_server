@@ -476,6 +476,12 @@ Request output limits, image-echo permissions, CPU threads and startup warmup. H
   </thead>
   <tbody>
     <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>AUTO_<wbr>TRIAL</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">Temporary mainline candidate lease written by run.sh. Leave unset. <em>(advanced)</em></td>
+    </tr>
+    <tr>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>TRAIN_<wbr>REQUEST</code></td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>

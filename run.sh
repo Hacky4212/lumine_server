@@ -2,6 +2,7 @@
 # Runtime only. The same lock is held by deploy.sh during updates.
 set -euo pipefail
 umask 077
+unset LUMINE_AUTO_TRIAL
 . "$(dirname -- "${BASH_SOURCE[0]}")/tools/cloud-paths.sh"
 usage() {
     echo 'Usage: bash run.sh [--foreground] [quest|analysis|balanced|instant|compact]'
@@ -44,7 +45,8 @@ open_console() {
     for proc in /proc/[0-9]*; do
         [[ "$proc/fd/9" -ef "$LUMINE_APP_DIR" ]] || continue
         grep -Fzxq 'sash.server' "$proc/cmdline" 2>/dev/null || continue
-        if grep -Fzxq 'LUMINE_TRIAL=1' "$proc/environ" 2>/dev/null; then
+        if grep -Fzxq 'LUMINE_TRIAL=1' "$proc/environ" 2>/dev/null &&
+                ! grep -Fzq 'LUMINE_AUTO_TRIAL=' "$proc/environ" 2>/dev/null; then
             fail 'A candidate trial is active. Stop it before starting the normal server.'
         fi
         if [[ "$1" == analysis ]] && ! grep -Fzxq 'cloud-auto-analysis' "$proc/cmdline" 2>/dev/null; then
@@ -126,14 +128,45 @@ fi
 # The checkout lock on fd 9 spans inference, offline training and restart.
 # Only a verified case with a completed idle period can request this handoff.
 export LUMINE_TRAIN_REQUEST="$cache/train-$$.json"
+run_training_worker() {
+    PYTHONPATH="$APP_DIR" "$PYTHON_BIN" -B "$APP_DIR/tools/train_after_case.py" "$@"
+}
+reload_model_settings() {
+    unset LUMINE_APPROVED_VERSION LUMINE_RESTORE_VERSION LUMINE_RESTORE_SHA LUMINE_MODEL_PATH
+    . .install-cache/launch.env
+    require_external "${LUMINE_MODEL_PATH:-/}"
+    export MODEL_PATH="$LUMINE_MODEL_PATH"
+    saved=$(sha256sum < "$cache/launch.env")
+}
+previous_model=
+saved=$(sha256sum < "$cache/launch.env")
 while true; do
     code=0
     bash "$APP_DIR/start-auto.sh" "${1:-quest}" || code=$?
     if [[ "$code" != 85 || ! -f "$LUMINE_TRAIN_REQUEST" || -L "$LUMINE_TRAIN_REQUEST" ]]; then
+        if [[ -n "$previous_model" && "$code" != 0 && "$code" != 130 && "$code" != 143 ]]; then
+            run_training_worker --restore "$previous_model" "$LUMINE_APPROVED_VERSION" ||
+                fail 'Automatic restore failed. Check the saved model and launch settings.'
+            export MODEL_VERSION_MODE="$previous_mode"
+            previous_model=
+            reload_model_settings
+            echo '切换后服务未能正常运行，正在恢复上一个模型。'
+            continue
+        fi
         exit "$code"
     fi
     echo '用例已结束，推理进程已退出，开始单卡离线训练。'
-    PYTHONPATH="$APP_DIR" "$PYTHON_BIN" -B "$APP_DIR/tools/train_after_case.py" ||
-        echo '本次训练未完成，继续使用原模型。' >&2
-    echo '正在恢复原推理服务，未更改默认模型。'
+    previous_model=
+    result=0
+    run_training_worker "${1:-quest}" "${LUMINE_APPROVED_VERSION:-}" "${saved%% *}" || result=$?
+    if [[ "$result" == 87 ]]; then
+        previous_model=$MODEL_PATH
+        previous_mode=${MODEL_VERSION_MODE:-sampled}
+        export MODEL_VERSION_MODE=full
+        reload_model_settings
+        echo '实机验收通过，正在使用新模型启动推理服务。'
+    else
+        [[ "$result" == 0 ]] || echo '本次训练未完成，继续使用原模型。' >&2
+        echo '正在恢复原推理服务，未更改默认模型。'
+    fi
 done

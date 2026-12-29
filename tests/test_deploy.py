@@ -307,6 +307,77 @@ cp "$STUB/py" "$3/bin/python"''')
         self.assertLess(text.index('TRAIN\n'), text.rindex('SERVE '))
         self.assertEqual(launch, (self.cache / 'launch.env').read_bytes())
 
+    def exercise_cycle(self, behavior):
+        from tests.test_auto_release import prepare
+        for name in ("tools/auto_release.py", "tools/trial_metrics.py", "tools/action_metrics.py",
+                     "sash/protocol/action_validation.py", "sash/protocol/reasoning_history.py",
+                     "sash/special_tokens.py"):
+            (self.repo / name).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(ROOT / name, self.repo / name)
+        self.env.update(RESULT=behavior, LUMINE_AUTO_TRIAL="/unexpected")
+        # Isolate only the expensive GPU computation and game I/O. run.sh,
+        # version checks, scoring, trial, switching and rollback run for real.
+        prepared = self.root / "prepared"
+        request = prepare(self.model, prepared)
+        (self.root / "request.json").write_text(json.dumps(request))
+        self.env["SELF_MARKER"] = str(self.root / "request.json")
+        (self.repo / "tools/self_training.py").write_text(
+            "import os, shutil, sys\n"
+            "shutil.copytree(os.path.join(os.environ['HOME'], 'prepared'), sys.argv[-1])\n")
+        trial = self.root / "finish.py"
+        trial.write_text(
+            "import json, os\nfrom pathlib import Path\n"
+            "info=json.loads(Path(os.environ['LUMINE_AUTO_TRIAL']).read_bytes())\n"
+            "result={k:info[k] for k in ('cycle_id','job','dataset_id','candidate_version')}\n"
+            "info['baseline']['phases']['quest']['bad']=1\n"
+            "result.update(promote=True,reason='progress',metrics=info['baseline'])\n"
+            "Path(os.environ['LUMINE_TRAIN_REQUEST']).write_text(json.dumps(result))\n")
+        stub = self.bin / "py"
+        serve = 'echo "SERVE $SERVER_HOST:$PORT" >> "$TRACE"'
+        stub.write_text(stub.read_text().replace(serve, serve + r'''
+        if [[ ! -f "$HOME/asked" ]]; then
+            [[ -z "${LUMINE_AUTO_TRIAL:-}" ]]
+            touch "$HOME/asked"
+            mkdir -p "$LUMINE_DATA_DIR/self-training"
+            cp "$SELF_MARKER" "$LUMINE_TRAIN_REQUEST"
+            exit 85
+        elif [[ -n "${LUMINE_AUTO_TRIAL:-}" ]]; then
+            [[ -e /proc/$$/fd/9 && "${LUMINE_TRIAL:-}" == 1 && "$MODEL_VERSION_MODE" == full ]]
+            if flock -n "$APP_DIR" true; then exit 96; fi
+            [[ "$RESULT" != trial_crash ]] || exit 9
+            "$REAL_PYTHON" "$HOME/finish.py"
+            exit 86
+        elif [[ "$RESULT" == launch_crash && "$MODEL_PATH" == */candidate ]]; then
+            exit 7
+        fi''').replace('*tools/prepare_model.py*|', '*tools/train_after_case.py*|*tools/prepare_model.py*|'))
+        self.deploy()
+        launch = self.cache / "launch.env"
+        original = launch.read_bytes()
+        self.invoke("run.sh", "--foreground", "balanced")
+        record = json.loads((self.data / "self-training/last-training.json").read_bytes())
+        self.assertFalse(list(self.cache.glob("trial-*.json")))
+        self.assertFalse(list(self.cache.glob("train-*.json")))
+        text = self.trace.read_text()
+        self.assertEqual(text.count("cloud-auto-balanced"), 4 if behavior == "launch_crash" else 3)
+        if behavior == "pass":
+            self.assertEqual(record["status"], "promoted")
+            self.assertEqual(text.count("/candidate scope=full"), 2)
+            self.invoke("model-release.sh", "rollback")
+        else:
+            self.assertEqual(record["status"], "reverted")
+            self.assertEqual(text.count(f"MODEL {self.model} scope=default") +
+                             text.count(f"MODEL {self.model} scope=sampled"), 2)
+        self.assertEqual(launch.read_bytes(), original)
+
+    def test_cycle_switch_and_manual_restore(self):
+        self.exercise_cycle("pass")
+
+    def test_cycle_model_load_failure_restores_original(self):
+        self.exercise_cycle("trial_crash")
+
+    def test_cycle_first_restart_failure_rolls_back(self):
+        self.exercise_cycle("launch_crash")
+
     def test_directory_lock_is_shared(self):
         import fcntl
         fd = os.open(self.repo, os.O_RDONLY)

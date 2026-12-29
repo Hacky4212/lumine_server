@@ -56,12 +56,15 @@ def _disk_ready(base, root):
 
 class CaseLearning:
     """One serving process handles a single gameplay stream. Never save raw turns here."""
+    trial = False
+
     def __init__(self, root, marker, base, version, server, slot):
         self.root, self.marker = Path(root), Path(marker)
         self.base, self.version = Path(base), version
         self.server, self.slot = server, slot
         self.key = self.run = None
         self.frames = OrderedDict()
+        self.observations = 0
         self.pending = None
         self.closing = self.writing = False
         self.generation = 0
@@ -77,8 +80,10 @@ class CaseLearning:
         try:
             if previous.is_file() and not previous.is_symlink() and previous.stat().st_size < 4096:
                 record = json.loads(previous.read_text("utf8"))
-                if record["model_version"] == version:
-                    self.previous = {key: record[key] for key in ("job", "status", "dataset_id")}
+                if (record["model_version"] == version or
+                        record.get("status") == "promoted" and record.get("candidate_version") == version):
+                    fields = ("job", "status", "dataset_id", "cycle_id", "candidate_version", "reason")
+                    self.previous = {k: record[k] for k in fields if k in record}
         except (ValueError, TypeError, OSError, KeyError):
             LOG.warning("Could not read last training result")
 
@@ -86,13 +91,16 @@ class CaseLearning:
         self.counts = {k: state[k] for k in ("runs", "samples", "train", "validation", "new_train", "reason")}
 
     def info(self):
-        return dict(protocol=1, queued=self.pending is not None, previous=self.previous,
+        return dict(protocol=1, cycles=1, queued=self.pending is not None, previous=self.previous,
                     counts=dict(self.counts))
 
     @classmethod
     def managed(cls, host, base, version, server, slot):
         marker = config.get_str("LUMINE_TRAIN_REQUEST")
         data = config.get_str("LUMINE_DATA_DIR")
+        if config.get_str("LUMINE_AUTO_TRIAL"):
+            from sash.auto_trial import LiveTrial
+            return LiveTrial.managed(host, data, marker, version, server, slot)
         if (host != "127.0.0.1" or not marker or not data or config.get_bool("LUMINE_TRIAL", False)
                 or not re.fullmatch(r"(?:full|sampled)-sha256-v1:[a-f0-9]{64}", version or "")):
             return None
@@ -124,6 +132,7 @@ class CaseLearning:
             return None
         if (trace[1], token) != (self.run, self.key):
             self.frames.clear()
+            self.observations = 0
             self.run, self.key = trace[1], token
         index = request.headers.get(INDEX, "")
         return int(index) if re.fullmatch(r"[0-9]{1,10}", index) else None
@@ -131,6 +140,7 @@ class CaseLearning:
     def remember(self, index, step, system, current, reply):
         if index is None:
             return
+        self.observations += 1
         try:
             self.frames[index] = _receipt(step, system, current, reply)
             if len(self.frames) > 32768:
@@ -159,7 +169,7 @@ class CaseLearning:
                     or followups[_digest(sample["after_jpeg"]), step] <= i):
                 raise ValueError("case inference mismatch")
 
-    def _drain(self, generation, dataset):
+    def _drain(self, generation, dataset, cycle=None):
         self.pending = None
         if (generation != self.generation or self.slot.locked() or self.writing
                 or self.server.should_exit or self.closing):
@@ -169,7 +179,8 @@ class CaseLearning:
                 LOG.warning("Skipping training, disk space is low.")
                 return
             with self.marker.open("x", encoding="utf8") as out:
-                json.dump(dict(dataset_id=dataset, model_version=self.version), out)
+                json.dump(dict(dataset_id=dataset, model_version=self.version, **(cycle or {})), out,
+                          ensure_ascii=False, allow_nan=False)
                 out.flush()
                 os.fsync(out.fileno())
         except OSError:
@@ -190,7 +201,7 @@ class CaseLearning:
             raise HTTPException(415, "Expected JSON")
         raw = bytearray()
         async for chunk in request.stream():
-            if len(raw) + len(chunk) > (512 if finish else MAX_WIRE):
+            if len(raw) + len(chunk) > (6144 if finish else MAX_WIRE):
                 raise HTTPException(413, "Batch too large")
             raw.extend(chunk)
         if self.slot.locked() or self.writing or self.pending or gen != self.generation:
@@ -202,9 +213,20 @@ class CaseLearning:
             batch = read_object(raw)
             if not isinstance(batch, dict) or batch.get("run_id") != self.run:
                 raise ValueError("unknown case")
+            cycle = None
             if finish:
-                if not self.accepted or set(batch) != {"run_id"}:
+                if not self.accepted:
                     raise ValueError("submit a verified batch before finalization")
+                if set(batch) == {"run_id", "cycle_id", "baseline"}:
+                    from tools.trial_metrics import validate
+                    identifier, metrics = batch["cycle_id"], batch["baseline"]
+                    if not re.fullmatch("[a-f0-9]{32}", identifier):
+                        raise ValueError("unknown mainline cycle")
+                    if not (validate(metrics) and 0 <= self.observations - metrics["observations"] <= 2):
+                        metrics = {}
+                    cycle = dict(cycle_id=identifier, baseline=metrics, proof=sha256(token.encode()).hexdigest())
+                elif set(batch) != {"run_id"}:
+                    raise ValueError("invalid finish request")
                 state = await asyncio.to_thread(status, self.root, self.version)
             else:
                 self.verify(batch)
@@ -224,7 +246,7 @@ class CaseLearning:
                     result.update(reason="磁盘空间不足，已保留样本，暂不训练")
                 else:
                     self.pending = asyncio.get_running_loop().call_later(
-                        IDLE_SECONDS, self._drain, gen, state["dataset_id"])
+                        IDLE_SECONDS, self._drain, gen, state["dataset_id"], cycle)
                     result.update(scheduled=True, idle_seconds=IDLE_SECONDS)
                     LOG.info("Verified data ready. Training will start after %s idle seconds.", IDLE_SECONDS)
             return result

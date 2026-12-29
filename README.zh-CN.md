@@ -11,7 +11,7 @@
 
 **可选换路经验**　客户端有 `换路反馈.jsonl` 时，可按[离线经验指南](docs/LEARN_FEEDBACK.zh-CN.md)合并多次实测，生成能影响同一目标下备选入口排序的 `experience.json`。无须停服或使用 GPU，正常启动命令不变。
 
-**用例结束后自动训练**　按原方式 `bash run.sh` 启动。客户端评估菜单首次输入 `开启自主训练` 后，服务器接收并核验本轮用例样本。达到条件后暂停推理，训练并对比候选，再恢复原模型。详见[单卡自主训练](docs/SELF_TRAINING.zh-CN.md)。
+**主线循环与自动训练**　按原方式 `bash run.sh` 启动。客户端输入 `跑主线` 默认自动分轮，服务器核验样本，达到条件后暂停推理训练候选。离线对比、实机试跑和权重复核全部通过才切换并保留回退点。指定用例按原方式执行。详见[单卡自主训练](docs/SELF_TRAINING.zh-CN.md)。
 
 **真人示范微调与对比**　按[第三阶段操作指南](docs/FINETUNE.zh-CN.md)使用客户端菜单 13 导出的数据，在停服期间执行 `bash finetune.sh` 训练动作 LoRA。用 `bash run.sh --candidate "$out" quest` 临时试跑，停止后 `bash run.sh` 仍会加载原模型。人工确认发布与回退使用 `bash model-release.sh`，日常部署和启动不变。
 

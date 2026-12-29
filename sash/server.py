@@ -2028,6 +2028,16 @@ app = FastAPI()
 _case_learning = None
 
 
+def _verify_cycle_service(request):
+    # A trial may have expired during a focus pause. A reset or game frame
+    # for it must never silently run on the restored production process.
+    expected = request.headers.get("x-lumine-expected-service") if request is not None else None
+    if expected:
+        role = "trial." if _case_learning and _case_learning.trial else "base."
+        if not _case_learning or expected != role + _version_info["model_version"]:
+            raise HTTPException(412, "Mainline service role or weights changed")
+
+
 @app.post("/v1/self-training/batch")
 async def case_batch(request: Request):
     if _case_learning is None:
@@ -2040,6 +2050,13 @@ async def finish_case_learning(request: Request):
     if _case_learning is None:
         raise HTTPException(404, "No managed single-card worker")
     return await _case_learning.receive(request, finish=True)
+
+
+@app.post("/v1/self-training/trial")
+async def finish_mainline_trial(request: Request):
+    if _case_learning is None or not _case_learning.trial:
+        raise HTTPException(404, "No active candidate")
+    return await _case_learning.finish(request)
 
 
 def _case_trace(headers):
@@ -2107,6 +2124,8 @@ async def chat_completions(request: Request):
     cid        = f"chatcmpl-{uuid.uuid4().hex}"
 
     trace = _case_trace(request.headers)
+    if "x-lumine-expected-service" in request.headers:
+        _verify_cycle_service(request)
     if not _request_slot_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Model inference slot is busy")
     try:
@@ -2376,7 +2395,8 @@ async def chat_completions(request: Request):
 
 
 @app.post("/reset")
-async def reset():
+async def reset(request: Request = None):
+    _verify_cycle_service(request)
     if not _request_slot_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Model inference slot is busy")
 
@@ -2388,6 +2408,8 @@ async def reset():
 
     try:
         if _case_learning is not None:
+            if _case_learning.trial:
+                _case_learning.authorize(request)
             _case_learning.interrupt()
         await asyncio.to_thread(_run_reset_locked)
     finally:
@@ -2701,6 +2723,9 @@ def main():
     service = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info"))
     _case_learning = CaseLearning.managed(args.host, MODEL_PATH, _version_info.get("model_version"),
                                           service, _request_slot_lock)
+    if _case_learning and _case_learning.trial:
+        asyncio.run(_case_learning.serve())
+        raise SystemExit(86 if _case_learning.closing else 1)
     service.run()
     if _case_learning and _case_learning.closing:
         # The owning run.sh waits for this process (and its GPU context) to exit.

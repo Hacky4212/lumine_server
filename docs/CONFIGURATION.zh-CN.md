@@ -476,6 +476,12 @@ MODEL_PATH=/path/to/local/model MAX_LEN=131072 bash start.sh --port 8000
   </thead>
   <tbody>
     <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>AUTO_<wbr>TRIAL</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">由 run.sh 临时指定的主线实机验收文件。无需手动设置。 <em>（高级）</em></td>
+    </tr>
+    <tr>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>TRAIN_<wbr>REQUEST</code></td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>

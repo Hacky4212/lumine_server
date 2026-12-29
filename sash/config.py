@@ -55,6 +55,9 @@ MODEL, CONTEXT, SAMPLING, MTP, ACTION, SERVER, HARDWARE, PARALLEL, DEBUG = (
 )
 
 SETTINGS: tuple[Setting, ...] = (
+    _s("LUMINE_AUTO_TRIAL", "path", None, SERVER,
+       "Temporary mainline candidate lease written by run.sh. Leave unset.",
+       "由 run.sh 临时指定的主线实机验收文件。无需手动设置。", advanced=True),
     _s("LUMINE_TRAIN_REQUEST", "path", None, SERVER,
        "Internal handoff file set by run.sh only for the local single-card service. Do not set manually.",
        "由 run.sh 在本机单卡服务中指定的训练交接文件。无需手动设置。", advanced=True),
