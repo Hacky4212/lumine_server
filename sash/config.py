@@ -55,6 +55,15 @@ MODEL, CONTEXT, SAMPLING, MTP, ACTION, SERVER, HARDWARE, PARALLEL, DEBUG = (
 )
 
 SETTINGS: tuple[Setting, ...] = (
+    _s("LUMINE_TRAIN_REQUEST", "path", None, SERVER,
+       "Internal handoff file set by run.sh only for the local single-card service. Do not set manually.",
+       "由 run.sh 在本机单卡服务中指定的训练交接文件。无需手动设置。", advanced=True),
+    _s("LUMINE_DATA_DIR", "path", None, SERVER,
+       "External deployment data directory shared by the cloud scripts.",
+       "云端部署脚本共用的仓库外数据目录。", advanced=True),
+    _s("LUMINE_TRIAL", "bool", None, SERVER,
+       "Set by the launcher for a candidate trial. Training is disabled during trials.",
+       "启动脚本为候选试跑设置此标志。试跑期间关闭自主训练。", advanced=True),
     # ── model ────────────────────────────────────────────────────────────────
     _s("MODEL_PATH", "path", None, MODEL,
        "Local checkpoint directory (config.json, safetensors, tokenizer). Required to serve.",

@@ -476,6 +476,24 @@ MODEL_PATH=/path/to/local/model MAX_LEN=131072 bash start.sh --port 8000
   </thead>
   <tbody>
     <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>TRAIN_<wbr>REQUEST</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">由 run.sh 在本机单卡服务中指定的训练交接文件。无需手动设置。 <em>（高级）</em></td>
+    </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>DATA_<wbr>DIR</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">云端部署脚本共用的仓库外数据目录。 <em>（高级）</em></td>
+    </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>TRIAL</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">bool</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">启动脚本为候选试跑设置此标志。试跑期间关闭自主训练。 <em>（高级）</em></td>
+    </tr>
+    <tr>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">OMP_<wbr>NUM_<wbr>THREADS</code></td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">int</td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">8</code></td>

@@ -476,6 +476,24 @@ Request output limits, image-echo permissions, CPU threads and startup warmup. H
   </thead>
   <tbody>
     <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>TRAIN_<wbr>REQUEST</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">Internal handoff file set by run.sh only for the local single-card service. Do not set manually. <em>(advanced)</em></td>
+    </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>DATA_<wbr>DIR</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">path</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">External deployment data directory shared by the cloud scripts. <em>(advanced)</em></td>
+    </tr>
+    <tr>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">LUMINE_<wbr>TRIAL</code></td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">bool</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">—</td>
+      <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">Set by the launcher for a candidate trial. Training is disabled during trials. <em>(advanced)</em></td>
+    </tr>
+    <tr>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">OMP_<wbr>NUM_<wbr>THREADS</code></td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;">int</td>
       <td valign="top" style="vertical-align: top; overflow-wrap: anywhere;"><code style="white-space: normal; overflow-wrap: anywhere;">8</code></td>

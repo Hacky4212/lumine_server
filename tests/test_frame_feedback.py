@@ -62,6 +62,7 @@ class FrameFeedbackTests(unittest.TestCase):
             globals(), Request=object, Req=lambda: SimpleNamespace(pos=0, rope_pos=0),
             JSONResponse=lambda obj, background: SimpleNamespace(body=json.dumps(obj).encode(), headers={}),
             _state=state, _executor=Mock(), _emit=self.events.append, config=Mock(get_int=lambda _: 0),
+            _case_learning=None,
             _request_slot_lock=threading.Lock(), _inference_lock=threading.Lock(), _predecoded_tls=threading.local(),
             _drain_pending_context_compact_locked=lambda: None, _case_trace=lambda _: None,
             _predecode_user_image_maybe_async=AsyncMock(side_effect=decode), _handle_chat=handle,

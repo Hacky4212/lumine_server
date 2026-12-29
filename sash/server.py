@@ -2025,6 +2025,21 @@ def _stream_chat_sync(
 # ── FastAPI app ────────────────────────────────────────────────────────────────
 
 app = FastAPI()
+_case_learning = None
+
+
+@app.post("/v1/self-training/batch")
+async def case_batch(request: Request):
+    if _case_learning is None:
+        raise HTTPException(404, "No managed single-card worker")
+    return await _case_learning.receive(request)
+
+
+@app.post("/v1/self-training/finish")
+async def finish_case_learning(request: Request):
+    if _case_learning is None:
+        raise HTTPException(404, "No managed single-card worker")
+    return await _case_learning.receive(request, finish=True)
 
 
 def _case_trace(headers):
@@ -2091,8 +2106,14 @@ async def chat_completions(request: Request):
     model_name = os.path.basename(MODEL_PATH)
     cid        = f"chatcmpl-{uuid.uuid4().hex}"
 
+    trace = _case_trace(request.headers)
     if not _request_slot_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Model inference slot is busy")
+    try:
+        training_index = _case_learning.start_turn(request, trace) if _case_learning else None
+    except BaseException:
+        _request_slot_lock.release()
+        raise
 
     if stream:
         try:
@@ -2132,7 +2153,6 @@ async def chat_completions(request: Request):
 
     t0 = time.perf_counter()
     try:
-        trace = _case_trace(request.headers)
         case_fields = {"case_run_id": trace[1], "case_step": int(trace[2])} if trace else {}
         predecoded = await _predecode_user_image_maybe_async(cur_user)
         image_predecode_ms = (time.perf_counter() - t0) * 1000
@@ -2312,6 +2332,8 @@ async def chat_completions(request: Request):
                     raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}") from exc
 
         reply, extras, total_ms, bg_task = await asyncio.to_thread(_run_nonstreaming_locked)
+        if training_index is not None and sys_msgs:
+            _case_learning.remember(training_index, int(trace[2]), sys_msgs[0], cur_user, reply)
     finally:
         if _request_slot_lock.locked():
             _request_slot_lock.release()
@@ -2365,6 +2387,8 @@ async def reset():
             _refresh_tp2_health_cache_locked()
 
     try:
+        if _case_learning is not None:
+            _case_learning.interrupt()
         await asyncio.to_thread(_run_reset_locked)
     finally:
         if _request_slot_lock.locked():
@@ -2422,6 +2446,7 @@ async def health():
             "status":        "ok",
             "engine":        ENGINE,
             **_version_info,
+            **({"self_training": _case_learning.info()} if _case_learning else {}),
             "busy":          busy,
             "action_only_supported": True,
             "action_only_protocol_version": ACTION_ONLY_PROTOCOL_VERSION,
@@ -2668,7 +2693,18 @@ def main():
     if config.get_bool("VISION_FEATURE_CACHE"):
         from sash.vision_cache import install as install_vision_cache
         install_vision_cache(sys.modules[__name__], engine)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    if not config.get_str("LUMINE_TRAIN_REQUEST"):
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+        return
+    from sash.case_learning import CaseLearning
+    global _case_learning
+    service = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info"))
+    _case_learning = CaseLearning.managed(args.host, MODEL_PATH, _version_info.get("model_version"),
+                                          service, _request_slot_lock)
+    service.run()
+    if _case_learning and _case_learning.closing:
+        # The owning run.sh waits for this process (and its GPU context) to exit.
+        raise SystemExit(85)
 
 
 if __name__ == "__main__":

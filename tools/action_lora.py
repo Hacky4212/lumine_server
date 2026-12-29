@@ -79,7 +79,10 @@ def encode(processor, row, device, max_length):
     for step in history:
         messages.append({"role": "user", "content": [{"type": "image"}]})
         messages.append({"role": "assistant", "content": step["action"]})
-    messages.append({"role": "user", "content": [{"type": "image"}]})
+    current = [{"type": "image"}]
+    if row.get("frame_text"):
+        current.append({"type": "text", "text": row["frame_text"]})
+    messages.append({"role": "user", "content": current})
     text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
     text += "<|im_start|>assistant\n"
     if text.count(tokens.IMAGE_PAD) != 1 + len(history):

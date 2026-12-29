@@ -102,6 +102,11 @@ def _train(model, processor, rows, opts, plan):
 
 
 def run(opts):
+    """The human-demo CLI always enforces the original reviewed-human contract."""
+    return _fit(opts, tuning_data.read_inputs)
+
+
+def _fit(opts, read_inputs):
     if not 0 <= opts.context_steps <= 4:
         raise ValueError("context-steps 须在 0 至 4 之间")
     for key in ("epochs", "rank", "alpha", "accumulate", "max_length", "max_new_tokens"):
@@ -125,7 +130,8 @@ def run(opts):
         if opts.output.exists() or any(opts.output.is_relative_to(x) for x in
                 (ROOT, opts.base, opts.dataset, opts.compare_only) if x is not None):
             raise ValueError("请使用仓库、输入数据和模型以外的全新输出目录")
-    rows, dataset = tuning_data.read_inputs(opts.dataset)
+    rows, dataset = read_inputs(opts.dataset)
+    autonomous = dataset.get("source") == "autonomous"
     if opts.context_steps:
         rows = {split: _with_context(items, opts.context_steps) for split, items in rows.items()}
         dataset["with_context"] = {split: sum(bool(r["history"]) for r in items)
@@ -135,6 +141,11 @@ def run(opts):
         raise ValueError("验证集为空。请补独立会话重新筛选，或用 --adapter-only 仅训练适配器。")
     print("校验输入和完整基础权重，请保持文件只读。", flush=True)
     old_version = _version(opts.base)
+    if autonomous:
+        recorded = dataset["inference_version"]
+        actual = old_version if recorded.startswith("full-") else checkpoint_version(opts.base, "sampled")["model_version"]
+        if actual != recorded:
+            raise ValueError("自主样本与当前推理权重版本不匹配")
     names = _targets(opts.base)
     new_version = None
     if opts.compare_only:
@@ -152,6 +163,8 @@ def run(opts):
                 raise ValueError(f"新旧模型配置或词表不同 {key}")
     scripts = ("finetune.py", "action_lora.py", "action_metrics.py", "merge_lora.py",
                "tuning_data.py", "validate_dataset.py", "prepare_model.py")
+    if autonomous:
+        scripts += ("self_training.py",)
     plan = dict(schema="lumine2.tuning.v1", dataset=dataset, base_version=old_version,
                 modules=names, server_revision=server_revision(),
                 tools_sha256={k: tuning_data.fingerprint(ROOT / "tools" / k) for k in scripts},
@@ -206,11 +219,17 @@ def run(opts):
         if opts.context_steps:
             report["context_steps"] = opts.context_steps
             report["with_context"] = dataset["with_context"]["validation"]
+        note = ""
+        if autonomous:
+            report["source"] = "autonomous"
+            note = "本次对比使用有进展证据的模型自主操作。分数衡量动作一致性，实机任务效果需单独复测。\n\n"
         _write(out / "comparison.json", report)
-        (out / "离线对比.md").write_text(action_metrics.markdown(report), encoding="utf-8")
+        (out / "离线对比.md").write_text(note + action_metrics.markdown(report), encoding="utf-8")
     result = dict(schema="lumine2.training_result.v1", base_version=old_version,
                   model_version=new_version, training=training, compared=not opts.adapter_only,
                   dataset_id=dataset["dataset_id"], auto_deployed=False)
+    if autonomous:
+        result["source"] = "autonomous"
     _write(out / "complete.json", result)
     print("运行已完成，未切换线上模型。结果目录", out)
     if not opts.adapter_only:

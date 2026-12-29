@@ -119,4 +119,21 @@ export CUDA_HOME="$LUMINE_CUDA_HOME" CUDA_PATH="$LUMINE_CUDA_HOME" MODEL_PATH="$
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 SERVER_HOST=127.0.0.1 PORT=8000
 "$PYTHON_BIN" "$APP_DIR/tools/prepare_model.py" --check --model-dir "$MODEL_PATH" || fail 'Incomplete model. Run deployment again.'
 mkdir -p logs
-exec bash "$APP_DIR/start-auto.sh" "${1:-quest}"
+unset LUMINE_TRAIN_REQUEST
+if [[ -n "$trial" || ! -f "$APP_DIR/tools/train_after_case.py" ]]; then
+    exec bash "$APP_DIR/start-auto.sh" "${1:-quest}"
+fi
+# The checkout lock on fd 9 spans inference, offline training and restart.
+# Only a verified case with a completed idle period can request this handoff.
+export LUMINE_TRAIN_REQUEST="$cache/train-$$.json"
+while true; do
+    code=0
+    bash "$APP_DIR/start-auto.sh" "${1:-quest}" || code=$?
+    if [[ "$code" != 85 || ! -f "$LUMINE_TRAIN_REQUEST" || -L "$LUMINE_TRAIN_REQUEST" ]]; then
+        exit "$code"
+    fi
+    echo '用例已结束，推理进程已退出，开始单卡离线训练。'
+    PYTHONPATH="$APP_DIR" "$PYTHON_BIN" -B "$APP_DIR/tools/train_after_case.py" ||
+        echo '本次训练未完成，继续使用原模型。' >&2
+    echo '正在恢复原推理服务，未更改默认模型。'
+done

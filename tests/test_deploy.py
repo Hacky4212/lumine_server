@@ -33,7 +33,7 @@ class CloudWorkflowTests(unittest.TestCase):
         for name, data in fixture().items():
             (self.model / name).write_bytes(data)
         for name in ['deploy.sh', 'run.sh', 'start-auto.sh', 'start-cloud.sh', 'start.sh',
-                     'model-release.sh', 'tools/model_release.py', 'sash/model_version.py',
+                     'model-release.sh', 'tools/model_release.py', 'tools/train_after_case.py', 'sash/model_version.py',
                      'tools/cloud-paths.sh', 'pyproject.toml', 'sash/assets/default_prompt.txt',
                      'README.md', 'LICENSE', 'tools/deploy-env.sh', 'tools/prepare_model.py', 'docs/Server环境工具与安装命令.txt']:
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -282,6 +282,30 @@ cp "$STUB/py" "$3/bin/python"''')
         (other / 'logs').symlink_to(self.repo)
         self.assertIn('outside', self.invoke('run.sh', ok=False))
         self.assertFalse((self.repo / 'server.jsonl').exists())
+
+    def test_managed_training_handoff_restores_same_model_after_worker_failure(self):
+        stub = self.bin / 'py'
+        serve = 'echo "SERVE $SERVER_HOST:$PORT" >> "$TRACE"'
+        stub.write_text(stub.read_text().replace(serve, serve + r'''
+        if [[ ! -f "$HOME/asked" ]]; then
+            touch "$HOME/asked"
+            printf '{}' > "$LUMINE_TRAIN_REQUEST"
+            exit 85
+        fi''').replace('case "$*" in', '''case "$*" in
+    *tools/train_after_case.py*)
+        [[ -s "$LUMINE_TRAIN_REQUEST" ]]
+        if flock -n "$APP_DIR" true; then exit 96; fi
+        echo 'TRAIN' >> "$TRACE"
+        exit 1 ;;'''))
+        self.deploy()
+        launch = (self.cache / 'launch.env').read_bytes()
+        self.invoke('run.sh', '--foreground', 'balanced')
+        text = self.trace.read_text()
+        self.assertEqual(text.count('cloud-auto-balanced'), 2)
+        self.assertEqual(text.count(f'MODEL {self.model} scope=default'), 2)
+        self.assertLess(text.index('SERVE '), text.index('TRAIN\n'))
+        self.assertLess(text.index('TRAIN\n'), text.rindex('SERVE '))
+        self.assertEqual(launch, (self.cache / 'launch.env').read_bytes())
 
     def test_directory_lock_is_shared(self):
         import fcntl

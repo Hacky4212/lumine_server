@@ -74,7 +74,9 @@ def read_inputs(directory):
 
 
 def image_bytes(row):
-    data = verifier.checked(row["image"]).read_bytes()
+    # Self-training projects only the current observation out of its private DB.
+    image = row["image"]
+    data = image if isinstance(image, bytes) else verifier.checked(image).read_bytes()
     if hashlib.sha256(data).hexdigest() != row["sha"]:
         raise ValueError("训练输入画面在验收后被修改")
     return data
