@@ -23,11 +23,14 @@ def grade(expected, answer, scores):
                     or not prefix.endswith(THOUGHT_END)):
                 raise ValueError("invalid thought prefix")
     except ValueError:
-        return dict(scores, valid=False, direct=False, exact=False, key_hits=0, motion_l1=None, wheel_error=None)
-    key_hits = sum(set(g[1]) == set(t[1]) for g, t in zip(guess, target))
+        return dict(scores, valid=False, direct=False, exact=False, key_hits=0, active_key_hits=0,
+                    motion_l1=None, wheel_error=None)
+    matched = [t[1] for g, t in zip(guess, target) if set(g[1]) == set(t[1])]
+    key_hits = len(matched)
     exact = key_hits == len(target) and all(g[0] == t[0] for g, t in zip(guess, target))
     motion = [abs(a-b) for a, b in zip(_totals(guess), _totals(target))]
     return dict(scores, valid=True, direct=not prefix, exact=exact, key_hits=key_hits,
+                active_key_hits=sum(bool(keys) for keys in matched),
                 motion_l1=sum(motion[:2]), wheel_error=motion[2])
 
 

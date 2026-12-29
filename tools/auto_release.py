@@ -53,6 +53,10 @@ def _grade(row):
            and type(row["nll"]) in (int, float) and math.isfinite(row["nll"]) and row["nll"] >= 0
            and row["tokens"] > 0 and 0 <= row["correct_tokens"] <= row["tokens"]
            and 0 <= row["key_hits"] <= 6, "离线分数无效")
+    if "active_key_hits" in row:
+        # Autonomous targets always contain at least one pressed slice.
+        _check(type(row["active_key_hits"]) is int and 0 <= row["active_key_hits"] <= row["key_hits"]
+               and (row["key_hits"] < 6 or row["active_key_hits"] > 0), "非空按键分数无效")
     if row["valid"]:
         _check(all(type(row[k]) is int and row[k] >= 0 for k in ("motion_l1", "wheel_error"))
                and (not row["exact"] or (row["key_hits"], row["motion_l1"], row["wheel_error"]) == (6, 0, 0)),
@@ -79,7 +83,8 @@ def offline_gate(output, record):
            and len(set(ids["validation"] + ids["train"])) == len(pairs) + len(ids["train"]),
            "独立验证样本或来源不足")
     rows, old, new = [], [], []
-    improved = False
+    quest_improved = False
+    has_active = "active_key_hits" in pairs[0]["baseline"]
     for p in pairs:
         a, b = p["baseline"], p["candidate"]
         _grade(a)
@@ -91,13 +96,23 @@ def offline_gate(output, record):
         _check(b["valid"] and b["exact"] >= a["exact"] and b["direct"] >= a["direct"]
                and b["key_hits"] >= a["key_hits"] and b["wheel_error"] == 0
                and (not a["valid"] or b["motion_l1"] <= a["motion_l1"]), "候选动作失效或发生退步")
-        improved |= (b["exact"] > a["exact"] or b["key_hits"] > a["key_hits"]
-                     or (a["valid"] and b["motion_l1"] < a["motion_l1"]))
+        _check(("active_key_hits" in a) == ("active_key_hits" in b) == has_active,
+               "非空按键记录不完整")
+        if has_active:
+            _check(b["active_key_hits"] >= a["active_key_hits"], "候选漏掉了原先能命中的按键或点击")
+        else:
+            # A job already in flight at upgrade lacks pressed-only scores.
+            # All six slices matching still proves it kept the actual presses.
+            _check(b["key_hits"] == 6, "旧版记录无法确认候选是否保留了实际按键")
+        if p["task"] in ("quest_started", "quest_handed_in", "task_changed") and (
+                not has_active or b["active_key_hits"]):
+            quest_improved |= (b["exact"] > a["exact"] or b["key_hits"] > a["key_hits"]
+                               or (a["valid"] and b["motion_l1"] < a["motion_l1"]))
         rows.append(dict(task=p["task"], clip_id=key[0], tick=key[1], sha=key[2]))
         old.append(dict(a, key=tuple(key)))
         new.append(dict(b, key=tuple(key)))
     scores = action_metrics.paired(rows, old, new)
-    _check(improved, "未观察到更准确的实际动作")
+    _check(quest_improved, "独立验证中未观察到更准确的主线动作")
     for k in ("overall", "by_task"):
         _check(report[k] == scores[k], "离线汇总与逐条结果不一致")
     for group in (scores["overall"], *scores["by_task"].values()):

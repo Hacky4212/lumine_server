@@ -10,17 +10,23 @@ import unittest
 from unittest.mock import patch
 
 from sash.model_version import checkpoint_version
+from sash.special_tokens import ACTION_END, ACTION_SEP, ACTION_START
 from tests.test_prepare_model import fixture
 from tests.test_trial_metrics import metrics
 from tools import action_metrics, auto_release, train_after_case
 
 
-def score(index, exact=True):
-    return dict(nll=.1, correct_tokens=8, tokens=9, valid=True, exact=exact, direct=True,
-                key_hits=6 if exact else 5, motion_l1=0, wheel_error=0, key=("c"*32, index, f"{index:064x}"))
+def score(index, keys=("LB",)):
+    def action(slots):
+        return (ACTION_START + "0 0 0" + "".join(ACTION_SEP + k for k in slots)
+                + ACTION_SEP*(6-len(slots)) + ACTION_END)
+
+    return action_metrics.grade(action(("LB",)), action(keys),
+                                dict(nll=.1, correct_tokens=8, tokens=9,
+                                     key=("c"*32, index, f"{index:064x}")))
 
 
-def prepare(base, output, *, gain=True, regress=False):
+def prepare(base, output, *, gain=True, regress=False, first_task="quest_started", first_pair=None):
     new = output / "candidate"
     shutil.copytree(base, new)
     shard = new / "part-0.safetensors"
@@ -34,10 +40,13 @@ def prepare(base, output, *, gain=True, regress=False):
                 sample_ids=dict(train=[f"{i+3:064x}" for i in range(16)],
                                 validation=[f"{i:064x}" for i in range(3)]),
                 counts=dict(train=16, validation=3))
-    before = [score(0, not gain), score(1), score(2)]
-    after = [score(0), score(1, not regress), score(2)]
+    before = [score(0, ()) if gain else score(0), score(1), score(2)]
+    after = [score(0), score(1, ()) if regress else score(1), score(2)]
+    if first_pair:
+        before[0], after[0] = first_pair
     rows = [dict(task="quest_started", clip_id=x["key"][0], tick=x["key"][1], sha=x["key"][2])
             for x in before]
+    rows[0]["task"] = first_task
     comparison = action_metrics.paired(rows, before, after)
     (new / "merge.json").write_text(json.dumps(dict(schema="lumine2.merge.v1", **pair)))
     (output / "complete.json").write_text(json.dumps(dict(
@@ -153,6 +162,45 @@ class AutoReleaseTests(unittest.TestCase):
             self.request = prepare(self.base, self.prepared, **kwargs)
             self.assertEqual(self.run_job()["status"], "offline_rejected")
         self.assertEqual(self.calls, 2)
+
+    def test_auxiliary_action_alone_cannot_start_a_mainline_trial(self):
+        for task in ("power_up", "level_up", "count_up"):
+            self.prepared = self.data / task
+            self.request = prepare(self.base, self.prepared, first_task=task)
+            record = self.run_job()
+            self.assertEqual(record["status"], "offline_rejected")
+            self.assertIn("主线", record["reason"])
+        self.assertEqual(self.calls, 3)
+
+    def test_idle_slices_cannot_replace_a_real_press_or_win_on_their_own(self):
+        wait = score(0, ())
+        self.assertEqual((wait["key_hits"], wait["active_key_hits"]), (5, 0))
+        for i, keys in enumerate((("LB", "LB", "LB"), ("", "LB"))):
+            baseline = score(0, keys)
+            self.assertLess(baseline["key_hits"], wait["key_hits"])
+            self.prepared = self.data / f"idle{i}"
+            self.request = prepare(self.base, self.prepared, first_pair=(baseline, wait))
+            record = self.run_job()
+            self.assertEqual(record["status"], "offline_rejected")
+            self.assertIn("漏掉" if i == 0 else "主线", record["reason"])
+        self.assertEqual(self.calls, 2)
+
+    def test_in_flight_legacy_comparison_requires_all_candidate_keys_to_match(self):
+        comparison = self.prepared / "comparison.json"
+        data = json.loads(comparison.read_bytes())
+        del data["pairs"][0]["baseline"]["active_key_hits"]
+        comparison.write_text(json.dumps(data))
+        self.assertEqual(self.run_job()["status"], "offline_rejected")
+        for pair in data["pairs"]:
+            for side in ("baseline", "candidate"):
+                pair[side].pop("active_key_hits", None)
+        original = data["pairs"][0]["candidate"]
+        data["pairs"][0]["candidate"] = dict(original, exact=False, key_hits=5)
+        comparison.write_text(json.dumps(data))
+        self.assertIn("旧版记录", self.run_job()["reason"])
+        data["pairs"][0]["candidate"] = original
+        comparison.write_text(json.dumps(data))
+        self.assertEqual(self.run_job()["status"], "promoted")
 
     def test_corrupt_comparison_cannot_override_paired_evidence(self):
         comparison = self.prepared / "comparison.json"

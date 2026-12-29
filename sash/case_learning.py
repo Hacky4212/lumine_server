@@ -214,17 +214,20 @@ class CaseLearning:
             if not isinstance(batch, dict) or batch.get("run_id") != self.run:
                 raise ValueError("unknown case")
             cycle = None
+            baseline_issue = ""
             if finish:
                 if not self.accepted:
                     raise ValueError("submit a verified batch before finalization")
                 if set(batch) == {"run_id", "cycle_id", "baseline"}:
-                    from tools.trial_metrics import validate
+                    from tools.trial_metrics import ineligible_reason
                     identifier, metrics = batch["cycle_id"], batch["baseline"]
                     if not re.fullmatch("[a-f0-9]{32}", identifier):
                         raise ValueError("unknown mainline cycle")
-                    if not (validate(metrics) and 0 <= self.observations - metrics["observations"] <= 2):
-                        metrics = {}
-                    cycle = dict(cycle_id=identifier, baseline=metrics, proof=sha256(token.encode()).hexdigest())
+                    baseline_issue = ineligible_reason(metrics)
+                    if not baseline_issue and not 0 <= self.observations - metrics["observations"] <= 2:
+                        baseline_issue = "实机记录与服务端推理次数不符"
+                    if not baseline_issue:
+                        cycle = dict(cycle_id=identifier, baseline=metrics, proof=sha256(token.encode()).hexdigest())
                 elif set(batch) != {"run_id"}:
                     raise ValueError("invalid finish request")
                 state = await asyncio.to_thread(status, self.root, self.version)
@@ -240,7 +243,11 @@ class CaseLearning:
             self.accepted = False
             result = dict(state, scheduled=False)
             if state["ready"]:
-                if self.previous.get("dataset_id") == state["dataset_id"]:
+                # Keep verified samples but don't release the GPU for a cycle
+                # whose baseline would already fail before the live trial.
+                if baseline_issue:
+                    result.update(reason=f"{baseline_issue}，已保留样本，等待下一轮可比较的主线记录。")
+                elif self.previous.get("dataset_id") == state["dataset_id"]:
                     result.update(reason="本批已有训练记录，等待新增样本")
                 elif not _disk_ready(self.base, self.root):
                     result.update(reason="磁盘空间不足，已保留样本，暂不训练")

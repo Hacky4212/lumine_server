@@ -141,3 +141,23 @@ class CandidateServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(marker["baseline"], metrics())
         self.assertTrue(guard.closing)
         self.assertNotIn(TOKEN, self.marker.read_text())
+
+    async def test_unusable_baselines_store_samples_without_interrupting_inference(self):
+        guard = CaseLearning(self.root, self.marker, self.root, VERSION, self.server, self.lock)
+        guard.key, guard.run = TOKEN, self.run_id
+        state = dict(ready=True, dataset_id=self.details["dataset_id"], runs=3, train=24,
+                     validation=6, new_train=24, samples=30, reason="")
+        with patch("tools.self_training.status", return_value=state), \
+                patch("sash.case_learning._disk_ready", return_value=True):
+            for seen, score in ((60, metrics(invalid=1)), (60, metrics(unsafe=1)),
+                                (60, metrics(verified=1)), (63, metrics()), (60, {})):
+                guard.accepted, guard.observations = True, seen
+                body = dict(run_id=self.run_id, cycle_id=self.details["cycle_id"], baseline=score)
+                result = await guard.receive(Request(body), finish=True)
+                self.assertEqual(result["samples"], 30)
+                self.assertFalse(result["scheduled"])
+                self.assertIn("主线", result["reason"])
+                self.assertFalse(guard.info()["queued"])
+                self.assertFalse(self.server.should_exit)
+                self.assertFalse(self.marker.exists())
+                guard.interrupt()

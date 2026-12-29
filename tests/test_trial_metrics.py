@@ -61,6 +61,31 @@ class TrialMetricsTests(unittest.TestCase):
         self.assertFalse(decide(baseline, metrics(bad=0, verified=3))[0])
         self.assertFalse(decide(baseline, metrics(bad=0, changes=4))[0])
 
+    def test_fewer_quest_frames_cannot_hide_fewer_real_results(self):
+        for key, reduced in (("changes", 3), ("verified", 2)):
+            trial = metrics(bad=0, observations=45, **{key: reduced})
+            trial["phases"]["quest"].update(frames=15, attempts=10, inputs=5)
+            self.assertTrue(eligible(trial))
+            self.assertFalse(decide(metrics(), trial)[0], key)
+
+    def test_waiting_cannot_improve_a_score(self):
+        trial = metrics(observations=80, bad=0)
+        trial["phases"]["moving"]["frames"] = 40
+        self.assertFalse(decide(metrics(), trial)[0])
+        # Even at the same total exposure, reclassifying observations cannot
+        # create a gain with unchanged counts of successes and mistakes.
+        trial = metrics(bad=0)
+        trial["phases"]["quest"]["frames"] = 20
+        trial["phases"]["other"]["frames"] = 10
+        self.assertFalse(decide(metrics(bad=0), trial)[0])
+        trial = metrics()
+        trial["phases"]["moving"]["frames"] = 30
+        trial["phases"]["combat"].update(frames=0, inputs=0, attempts=0)
+        baseline = metrics()
+        for row in (baseline, trial):
+            row["phases"]["moving"]["bad"] = 4
+        self.assertFalse(decide(baseline, trial)[0])
+
     def test_ties_and_one_event_swings_keep_the_original(self):
         baseline = metrics()
         for trial in (metrics(), metrics(bad=4), metrics(verified=5)):

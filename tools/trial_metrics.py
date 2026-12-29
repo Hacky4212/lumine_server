@@ -36,11 +36,11 @@ def validate(metrics):
             and metrics["verified"] <= min(32, inputs))
 
 
-def _reason(metrics):
+def ineligible_reason(metrics):
     if not validate(metrics):
         return "实机统计格式或计数无效"
     if metrics["invalid"] or metrics["context"] == "0"*64:
-        return "实机记录不完整或条件发生变化"
+        return "实机记录不完整或任务范围、运行条件发生变化"
     if metrics["unsafe"]:
         return "存在风险、干预或接管"
     quest = metrics["phases"]["quest"]
@@ -51,19 +51,19 @@ def _reason(metrics):
 
 
 def eligible(metrics):
-    return not _reason(metrics)
+    return not ineligible_reason(metrics)
 
 
-def _gain(delta, expected, old_n):
-    # At candidate exposure, require both ≥2 events and ≥20% relative change.
-    # delta and expected are scaled by old_n, so no rounding at thresholds.
-    return delta >= 2 * old_n and 5 * delta >= expected
+def _gain(events, delta, expected, old_n):
+    # Normalizing by frames alone can reward waiting or skipping opportunities.
+    # Require two real events as well as the exposure-adjusted improvement.
+    return events >= 2 and delta >= 2 * old_n and 5 * delta >= expected
 
 
 def decide(baseline, trial):
     """Return (allow, explanation). Never permit a neutral or unverified candidate."""
     for label, row in (("原模型", baseline), ("候选模型", trial)):
-        reason = _reason(row)
+        reason = ineligible_reason(row)
         if reason:
             return False, label + reason
     if baseline["context"] != trial["context"]:
@@ -72,12 +72,19 @@ def decide(baseline, trial):
     old_n = baseline["phases"]["quest"]["frames"]
     new_n = trial["phases"]["quest"]["frames"]
     for field, name in (("changes", "稳定任务切换"), ("verified", "已核实的主线动作")):
+        # A shorter quest phase can hide lost progress. Extra waiting in other
+        # phases can also lower the number of results per observation.
+        events = trial[field] - baseline[field]
+        if events < 0:
+            return False, f"本轮{name}次数减少"
+        if trial[field] * baseline["observations"] < baseline[field] * trial["observations"]:
+            return False, f"按整轮观测次数比较，{name}频率下降"
         expected = baseline[field] * new_n
         delta = trial[field] * old_n - expected
         if delta < 0:
             return False, f"每次主线交互对应的{name}减少"
         # Quest text may change automatically. It cannot justify promotion by itself.
-        if field == "verified" and _gain(delta, expected, old_n):
+        if field == "verified" and _gain(events, delta, expected, old_n):
             gains.append("有效主线动作比例上升")
     for phase, name in _PHASES.items():
         old = baseline["phases"][phase]
@@ -91,7 +98,7 @@ def decide(baseline, trial):
         delta = expected - new["bad"] * a
         if delta < 0:
             return False, name + "的无效提议比例上升"
-        if min(a, b) >= 10 and _gain(delta, expected, a):
+        if min(a, b) >= 10 and _gain(old["bad"] - new["bad"], delta, expected, a):
             gains.append(name + "的无效提议比例下降")
     if not gains:
         return False, "同类机会未观察到足够改善，保留原模型"
